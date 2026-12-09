@@ -584,6 +584,11 @@ EVALUATE_CONDITION_DESCRIPTION = (
     '      {"op": "<", "fact": "beschaeftigte", "value": 50},\n'
     '      {"op": "<=", "fact": "umsatz_mio_eur", "value": 10}]}\n'
     "  → PASS  (8 <= 10 satisfies the OR although 60 >= 50)\n\n"
+    "Figures with units: pass them as strings exactly as written, on both sides; code "
+    "converts the units, so do no arithmetic yourself:\n"
+    '  facts = {"menge": "3 kg/200 l"}\n'
+    '  condition = {"op": "<=", "fact": "menge", "value": "2 kg pro 100 l"}\n'
+    "  → PASS  (1.5 kg per 100 l)\n\n"
     "Returns: facts table, per-leaf TRUE/FALSE trace, and final Result: PASS or FAIL. "
     "Fact names in the condition must match keys in `facts` exactly."
 )
@@ -660,6 +665,17 @@ CHAT_QUOTE_UNMATCHED = (
     "REJECTED: these quotes are not word for word in the originals you cite: {quotes}. "
     "Copy the wording from the raw_read text, or drop the quotation marks and paraphrase, "
     "then submit again."
+)
+
+# Comparison check (tools._condition_unchecked): the question gives figures, a read source
+# states a limit in the same unit, and nothing compared them in code.
+CHAT_CONDITION_UNCHECKED = (
+    "REJECTED: the question gives figures ({figures}) and {limits} state limits in the same "
+    "units, but no comparison ran. Call evaluate_condition once: `facts` = the question's "
+    'figures as written (e.g. "12 kg", "3 kg/200 l"); `condition` = the limits as written in '
+    'the source, joined with `or` where the text says "oder"/"or" and with `and` where it '
+    'says "und"/"and". Code converts the units; do no arithmetic yourself. State its result '
+    "in the direct answer, then submit again."
 )
 
 # Reference chains (tools._open_refs_missing): a cited section relies on a law that is not
@@ -783,7 +799,49 @@ Write a detailed answer in markdown from these quotes only, level by level as th
 - After every claim put the citation tag of its quote exactly as given, e.g. [Source: file.md § 5]. Never cite anything else.
 - Outside quotation marks, name no section (§) that is not in one of the tags: write "a further provision" instead.
 - Put quotation marks only around wording copied exactly from a quote, § numbers included; otherwise paraphrase.{required}
-- Write about {words} words, without padding."""
+- Write about {words} words, without padding.{check}"""
+# The closing step's comparison handed to the ledger writer (chat_agent._write_ledger_answer).
+CHAT_LEDGER_CHECK = """
+
+Code compared the figures in the question with the limits in the quotes. This result is final: build the direct answer on it and do no arithmetic of your own. Code adds the comparison to your answer itself.
+{block}"""
+
+# The closing step's comparison (chat_agent._figures_check): the model maps the question's
+# figures and the quoted limits to an evaluate_condition tree; code checks every figure
+# against the texts, converts the units and decides.
+CHAT_CONDITION_SYSTEM = (
+    "You turn a rule and a case into a JSON condition for a code evaluator. Output one JSON "
+    "object and nothing else."
+)
+CHAT_CONDITION_PROMPT = """Question: {question}
+
+Quotes that state limits:
+{limits}
+
+Return one JSON object {{"facts": {{...}}, "condition": {{...}}}}:
+- facts: one entry per figure the question gives: a short name -> the figure exactly as written in the question, with its unit (e.g. "12 kg", "3 kg/200 l").
+- condition: the condition of the rule in the quotes, each limit exactly as written in its quote, with its unit. Leaf: {{"op": "<=", "fact": "<name>", "value": "<limit>"}} with op one of <, <=, >, >=, ==, !=; or {{"op": "between", "fact": "<name>", "low": "<limit>", "high": "<limit>"}}. Join leaves with {{"op": "or", "args": [...]}} where the quote says "oder"/"or", with {{"op": "and", "args": [...]}} where it says "und"/"and"; {{"op": "not", "arg": ...}} negates.
+- "does not exceed" / "nicht überschreitet" / "bis" / "höchstens" is <=; "below" / "unterschreitet" / "weniger als" is <; "more than" / "mehr als" / "überschreitet" is >.
+- Compare a figure only with a limit of the same kind (a mass with a mass, a mass per mass with a mass per mass).
+- Do no arithmetic: code converts the units.
+- If no quote states a limit for the question's figures, return {{}}."""
+# The code-written section with the comparison, in the question's language.
+CHAT_CONDITION_BLOCK = {
+    "de": {
+        "heading": "## Zahlen der Frage, in Code geprüft",
+        "lead": "Code hat die Zahlen der Frage mit den Grenzen dieser Zitate verglichen:",
+        "result": "Die Bedingung der zitierten Regel ist für die Zahlen der Frage {verdict}.",
+        "pass": "erfüllt",
+        "fail": "nicht erfüllt",
+    },
+    "en": {
+        "heading": "## The question's figures, checked in code",
+        "lead": "Code compared the question's figures with the limits in these quotes:",
+        "result": "The condition of the quoted rule is {verdict} for the question's figures.",
+        "pass": "met",
+        "fail": "not met",
+    },
+}
 # What the coverage gate requires, named to the ledger writer (chat_agent._required).
 CHAT_LEDGER_REQUIRED_CORE = "- Explain and cite at least one of {refs}."
 CHAT_LEDGER_REQUIRED_TERMS = (

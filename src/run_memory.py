@@ -79,6 +79,13 @@ class RunMemory:
     )
     terse_nudged: bool = False  # an answer too short for its sources was sent back once
     thin_nudged: bool = False  # an answer naming a source without its finding was sent back once
+    # Figures in the question against limits in the sources: the evaluate_condition results
+    # of this run, whether the closing step ran its own comparison, and the one-time nudge.
+    conditions: list[str] = field(default_factory=list[str])
+    condition_tried: bool = False
+    condition_limits: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+    condition_block: str = ""  # the closing step's comparison for those limits ("" none)
+    condition_nudged: bool = False
     work_files: dict[str, str | None] = field(default_factory=dict[str, str | None])  # name → file
 
     def tick(self) -> int:

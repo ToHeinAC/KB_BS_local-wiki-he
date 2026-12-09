@@ -973,3 +973,81 @@ def test_build_llm_for_qwen4_switches_thinking_off_and_samples_as_qwen_recommend
 def test_thinking_reserves_more_of_the_window_for_the_answer():
     assert chat_agent.window_chars(32768, thinking=False) == (32768 - 8192) * 3
     assert chat_agent.window_chars(65536, thinking=True) == (65536 - 16384) * 3
+
+
+# --- figures in the question compared in code by the closing step ---
+
+
+_FIG_Q = "Gilt ein Behälter mit 12 kg und 3 kg/200 l als leicht?"
+_FIG_RULE = "Behälter bis 10 kg oder mit höchstens 2 kg pro 100 l gelten als leicht."
+_FIG_SPEC = (
+    '{"facts": {"masse": "12 kg", "dichte": "3 kg/200 l"}, "condition": {"op": "or", "args": ['
+    '{"op": "<=", "fact": "masse", "value": "10 kg"}, '
+    '{"op": "<=", "fact": "dichte", "value": "2 kg pro 100 l"}]}}'
+)
+_FIG_ANSWER = (
+    "Der Behälter gilt als leicht [Source: a.md § 3].\n\n## Kern\nRegel [Source: a.md § 3]."
+)
+
+
+def _figures_ledger(monkeypatch, spec: str = _FIG_SPEC) -> tuple[Any, list, list]:
+    mem = chat_agent.run_memory.begin_run(_FIG_Q)
+    for q in ("a", "b", "c"):
+        mem.mark_search(f"raw_search:{q}")
+    mem.ledger = [("a.md § 3", _FIG_RULE), ("b.md § 1", "Die Frist beträgt zwei Monate.")]
+    asked: list = []
+    written: list = []
+
+    def generate(system, prompt, **kw):
+        if system == chat_agent.CHAT_CONDITION_SYSTEM:
+            asked.append(prompt)
+            return spec
+        written.append(prompt)
+        return _FIG_ANSWER
+
+    monkeypatch.setattr(chat_agent.ollama_client, "generate", generate)
+    monkeypatch.setattr(chat_agent.tool_module, "chat_verdict", lambda a: "ACCEPTED")
+    return mem, asked, written
+
+
+def test_the_ledger_answer_rests_on_codes_comparison_of_the_questions_figures(monkeypatch):
+    # The ledger answer tested 20 g against 15 g and called the alternative concentration
+    # limit of the same "oder" rule unclear: code now applies both and the answer builds on it.
+    mem, asked, written = _figures_ledger(monkeypatch)
+    out = chat_agent._write_ledger_answer(mem, _FIG_Q, "")
+    assert out is not None
+    assert f'"{_FIG_RULE}" [Source: a.md § 3]' in asked[0]
+    assert "zwei Monate" not in asked[0]  # only quotes with a limit in the question's units
+    assert "## Result: PASS" in written[0]
+    heading = chat_agent.CHAT_CONDITION_BLOCK["de"]["heading"]
+    assert out.index("gilt als leicht") < out.index(heading) < out.index("## Kern")
+    assert f'- "{_FIG_RULE}" [Source: a.md § 3]' in out
+    assert "## Result: PASS" in out
+    assert mem.condition_tried
+    assert any("figures checked in code: PASS" in e for e in mem.gate_events)
+
+
+def test_a_comparison_spec_that_fails_its_checks_adds_nothing(monkeypatch):
+    mem, _asked, written = _figures_ledger(monkeypatch, _FIG_SPEC.replace("12 kg", "13 kg"))
+    out = chat_agent._write_ledger_answer(mem, _FIG_Q, "")
+    assert out is not None
+    assert chat_agent.CHAT_CONDITION_BLOCK["de"]["heading"] not in out
+    assert "Result:" not in out
+    assert "Result:" not in written[0]
+    assert mem.condition_tried  # tried: the gate does not hold the code-written answer back
+    assert any("no verified comparison" in e for e in mem.gate_events)
+
+
+def test_the_comparison_runs_once_per_set_of_limits(monkeypatch):
+    mem, asked, _written = _figures_ledger(monkeypatch)
+    chat_agent._write_ledger_answer(mem, _FIG_Q, "")
+    chat_agent._write_ledger_answer(mem, _FIG_Q, "")
+    assert len(asked) == 1
+
+
+def test_a_question_without_figures_gets_no_comparison(monkeypatch):
+    mem, asked, _written = _figures_ledger(monkeypatch)
+    mem.question = "Wann gilt ein Behälter als leicht?"
+    chat_agent._write_ledger_answer(mem, mem.question, "")
+    assert asked == []
+    assert not mem.condition_tried

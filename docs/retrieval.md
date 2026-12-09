@@ -262,3 +262,36 @@ check (`tools._thin_findings`): a cited original whose tagged sentences hold und
 sentence) was only named, not reported, and the answer is sent back to state what that source
 says on the question (`CHAT_THIN_FINDINGS`). The agent and ledger prompts ask for findings, not
 pointers ("X deals with Z"), from the start.
+
+### Figures compared in code (Deep chat)
+
+A question that gives figures ("ein Behälter mit 12 kg und 3 kg/200 l") turns on a comparison
+with the limits the sources state, and a model decides that badly in prose: a qwen4 ledger
+answer tested one limit of a two-limit "oder" rule and called the other one unclear. The
+comparison is therefore code's job, in three places:
+
+- **Units in code** (`src/quantity.py`, pure). `quantity.find` lists every figure with a unit
+  in a text: mass, activity, dose, time, volume, length, percent, and ratios of two of them
+  ("15 g/300 kg", "15 Gramm pro 100 Kilogramm", "1 mSv je Jahr"). It handles German number
+  forms (decimal comma, thousands dot, "1 E+4"). Values are normalised to one base unit per
+  dimension, so "15 g/300 kg" equals "5 g pro 100 kg". A number without a unit (§ 5, Anlage 4)
+  is no figure. `evaluate_condition` compares two figures given as strings after this
+  conversion, and figures of different dimensions fail closed (`unit mismatch`).
+- **The closing step** (`chat_agent._figures_check`). When the question gives figures and read
+  quotes state a figure in one of their dimensions (`tools.comparable_limits`, at most
+  `CHECK_MAX_LIMITS` 8), the model is asked once (`CHAT_CONDITION_PROMPT`) to map the figures
+  and the limits to an `evaluate_condition` tree, `or` where the quote says "oder". Code then
+  checks the tree (`threshold.verified`): every fact must be a figure the question gives, and
+  every limit a figure one of the quotes states, in the dimension of its fact. A spec that
+  fails a check is dropped. Code evaluates the tree, and the result goes into the ledger prompt
+  as final (`CHAT_LEDGER_CHECK`). After the gate's verdict, code adds the comparison right after
+  the direct answer: the limit quotes verbatim, the evaluator's trace and what the result
+  means (`CHAT_CONDITION_BLOCK`). It runs once per set of limits, and the trace logs
+  `figures checked in code: PASS|FAIL`.
+- **The gate** (`tools._condition_unchecked`, once per run). It sends back an answer while the
+  question gives figures, a read quote states a limit in the same dimension, and no comparison
+  ran, neither the agent's `evaluate_condition` nor the closing step's own.
+
+The quote check counts the question as a source, so an answer may quote the question's
+figures. Checked live on qwen4 with three rules: an "oder" rule (mass or concentration), an
+"und" rule, and a dose limit copied with its context ("1 Millisievert im Kalenderjahr").

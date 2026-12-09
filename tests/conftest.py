@@ -21,6 +21,7 @@ import db_context
 import gpu_widget
 import ollama_client
 import ollama_server
+import rerank
 import run_memory
 import wiki_engine
 
@@ -32,6 +33,14 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_reranker_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test loads the developer's reranker GGUF: a search in a test (Deep chat's
+    pre-flight) loaded it on the GPU in every xdist worker at once, which aborted workers.
+    Without the model, reranking fails open to fusion order, as in production."""
+    monkeypatch.setattr(rerank, "_model_path", lambda: Path("/nonexistent/reranker.gguf"))
 
 
 @pytest.fixture(autouse=True)

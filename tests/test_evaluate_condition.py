@@ -94,3 +94,34 @@ def test_invalid_inputs(facts, condition, message):
 def test_facts_are_listed():
     out = _result({"op": ">", "fact": "dose", "value": 1})
     assert out.startswith("## Facts\n\n  dose = 1.5\n  unit = 'mSv'")
+
+
+@pytest.mark.parametrize(
+    ("fact", "op", "limit", "verdict"),
+    [
+        ("20 g", "<=", "15 Gramm", "FAIL"),
+        ("15 g/300 kg", "<=", "15 Gramm pro 100 Kilogramm", "PASS"),
+        ("0,5 kg", ">", "400 g", "PASS"),
+        ("800 µSv", "<", "1 mSv", "PASS"),
+        ("900 µSv", "<=", "1 Millisievert im Kalenderjahr", "PASS"),
+    ],
+)
+def test_figures_with_units_compare_after_conversion(fact, op, limit, verdict):
+    out = _result({"op": op, "fact": "x", "value": limit}, {"x": fact})
+    assert out.endswith(f"## Result: {verdict}")
+    assert f"x {op} {limit!r}  (= {fact!r})" in out
+
+
+def test_between_converts_units():
+    cond = {"op": "between", "fact": "x", "low": "0,5 kg", "high": "1 kg"}
+    assert _result(cond, {"x": "900 g"}).endswith("## Result: PASS")
+
+
+def test_figures_of_different_dimensions_fail_closed():
+    out = _result({"op": "<=", "fact": "x", "value": "15 g"}, {"x": "15 g/300 kg"})
+    assert out.endswith("## Result: FAIL")
+    assert "Error: unit mismatch in op '<=': mass/mass vs mass" in out
+
+
+def test_strings_without_units_still_compare_as_text():
+    assert _result({"op": "==", "fact": "unit", "value": "mSv"}).endswith("## Result: PASS")

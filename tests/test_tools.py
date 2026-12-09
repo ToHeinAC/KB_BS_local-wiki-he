@@ -934,6 +934,19 @@ def test_a_quote_the_cited_originals_do_not_contain_is_rejected_once(monkeypatch
     assert tools._submit_chat_impl(bad).startswith("ACCEPTED")  # once: a weak model can't loop
 
 
+def test_a_quote_of_the_users_question_is_no_misquote(monkeypatch, raw_dir):
+    # The question's own figures are quoted to apply the rule to them; they are not in any
+    # original, so checking them against the originals sent the figures out of the answer.
+    mem = _gate_ready(monkeypatch)
+    mem.question = "Darf ein Behälter mit 12 kg und 3 kg/200 l eingelagert werden?"
+    for q in ("a", "b", "c"):
+        mem.mark_search(f"rsearch:{q}")
+    mem.mark_read("raw:a.md:0")
+    (raw_dir / "a.md").write_text("Behälter bis 10 kg dürfen eingelagert werden.")
+    answer = 'one two three "ein Behälter mit 12 kg und 3 kg/200 l" [Source: a.md] [Source: b.md]'
+    assert tools._submit_chat_impl(answer).startswith("ACCEPTED")
+
+
 def test_short_quoted_terms_are_not_checked(monkeypatch, raw_dir):
     mem = _gate_ready(monkeypatch)
     for q in ("a", "b", "c"):
@@ -1006,3 +1019,56 @@ def test_a_tag_with_a_paragraph_maps_to_a_section_stored_in_parts(monkeypatch):
         assert tools._resolve_section("StrlSchG.md", section) is parts[0]
     assert tools._resolve_section("StrlSchG.md", "§ 62 (Teil 2)") is parts[1]
     assert tools._resolve_section("StrlSchG.md", "§ 6 (2)") is None
+
+
+# --- figures in the question are compared in code (evaluate_condition gate) -------------
+
+
+def _figures_run(monkeypatch, raw_dir) -> run_memory.RunMemory:
+    mem = _gate_ready(monkeypatch)
+    mem.question = "Darf ein Behälter mit 12 kg eingelagert werden?"
+    for q in ("a", "b", "c"):
+        mem.mark_search(f"rsearch:{q}")
+    mem.mark_read("raw:a.md:0")
+    (raw_dir / "a.md").write_text("Behälter bis 10 kg dürfen eingelagert werden.")
+    mem.ledger.append(("a.md", "Behälter bis 10 kg dürfen eingelagert werden."))
+    return mem
+
+
+_FIGURES_ANSWER = "one two three four five six [Source: a.md] [Source: b.md]"
+
+
+def test_an_answer_on_figures_without_a_comparison_is_rejected_once(monkeypatch, raw_dir):
+    # The question gives a figure and a read source states a limit in the same unit: the
+    # comparison is code's job (evaluate_condition), not the model's prose.
+    _figures_run(monkeypatch, raw_dir)
+    out = tools._submit_chat_impl(_FIGURES_ANSWER)
+    assert out.startswith("REJECTED")
+    assert "evaluate_condition" in out
+    assert "12 kg" in out
+    assert tools._submit_chat_impl(_FIGURES_ANSWER).startswith("ACCEPTED")  # once
+
+
+def test_a_run_that_compared_its_figures_passes(monkeypatch, raw_dir):
+    _figures_run(monkeypatch, raw_dir)
+    tools.evaluate_condition.invoke(
+        {"facts": {"m": "12 kg"}, "condition": {"op": "<=", "fact": "m", "value": "10 kg"}}
+    )
+    assert tools._submit_chat_impl(_FIGURES_ANSWER).startswith("ACCEPTED")
+
+
+def test_figures_without_a_limit_in_the_same_unit_need_no_comparison(monkeypatch, raw_dir):
+    mem = _figures_run(monkeypatch, raw_dir)
+    mem.ledger[:] = [("a.md", "Die Frist beträgt 2 Jahre.")]
+    assert tools._submit_chat_impl(_FIGURES_ANSWER).startswith("ACCEPTED")
+
+
+def test_the_closing_steps_comparison_counts_and_the_nudge_is_kept(monkeypatch, raw_dir):
+    # The ledger answer is judged by the gate after code ran the comparison itself; judging
+    # it must not use up the nudge the agent's own answer is owed.
+    mem = _figures_run(monkeypatch, raw_dir)
+    mem.condition_tried = True
+    assert tools.chat_verdict(_FIGURES_ANSWER).startswith("ACCEPTED")
+    mem.condition_tried = False
+    assert tools.chat_verdict(_FIGURES_ANSWER).startswith("REJECTED")
+    assert not mem.condition_nudged

@@ -54,10 +54,14 @@ import model_profile
 import ollama_client
 import retrieval
 import run_memory
+import threshold
 import tools as tool_module
 from prompts import (
     CHAT_AGENT_SYSTEM,
     CHAT_BUDGET_NUDGE,
+    CHAT_CONDITION_BLOCK,
+    CHAT_CONDITION_PROMPT,
+    CHAT_CONDITION_SYSTEM,
     CHAT_DEFINITIONS_HEADING,
     CHAT_EMPTY_TURN,
     CHAT_EMPTY_TURN_LEDGER,
@@ -65,6 +69,7 @@ from prompts import (
     CHAT_FALLBACK_SYSTEM,
     CHAT_HYDE_PROMPT,
     CHAT_HYDE_SYSTEM,
+    CHAT_LEDGER_CHECK,
     CHAT_LEDGER_LEVELS,
     CHAT_LEDGER_PROMPT,
     CHAT_LEDGER_REJECTED,
@@ -98,6 +103,8 @@ STALL_TURNS = 3
 # The length the ledger answer is asked for, per quoted source: detailed, not a floor (the
 # gate only sends back an answer under tools.WORDS_PER_SOURCE per source, once).
 LEDGER_WORDS_PER_SOURCE = 80
+# The most quotes with a limit in the question's units the closing step's comparison sees.
+CHECK_MAX_LIMITS = 8
 # The note on a final answer written from the evidence ledger (it passed the gate).
 LEDGER_NOTE = "Written from the quotes collected from the originals."
 HYDE_CAP = 600  # characters of the hypothetical passage used as a query
@@ -728,11 +735,13 @@ def _write_ledger_answer(mem: run_memory.RunMemory, question: str, directive: st
     ledger, levels = _ledger_view(mem, question)
     refs = len({ref for ref, _ in ledger})
     rendered = evidence.render(ledger, levels, CHAT_LEDGER_LEVELS)
+    check = _figures_check(mem, question)
     prompt = CHAT_LEDGER_PROMPT.format(
         question=question,
         evidence=rendered,
         words=LEDGER_WORDS_PER_SOURCE * refs,
         required=_required(mem),
+        check=CHAT_LEDGER_CHECK.format(block=check) if check else "",
     )
     try:
         answer = ollama_client.generate(
@@ -750,7 +759,7 @@ def _write_ledger_answer(mem: run_memory.RunMemory, question: str, directive: st
     verdict = tool_module.chat_verdict(answer)
     # Added after the verdict: a verbatim quote is no finding, and the gate's findings
     # check would reject the answer for it.
-    answer = _with_omitted(answer, ledger, mem)
+    answer = _with_check(_with_omitted(answer, ledger, mem), check)
     mem.ledger_drafts.append(answer)
     if verdict.startswith("ACCEPTED"):
         mem.ledger_verdict = ""
@@ -759,6 +768,54 @@ def _write_ledger_answer(mem: run_memory.RunMemory, question: str, directive: st
     mem.ledger_verdict = verdict
     mem.gate_events.append(f"ledger answer rejected: {_verdict_reason(verdict)}")
     return None
+
+
+def _figures_check(mem: run_memory.RunMemory, question: str) -> str:
+    """Code's comparison of the question's figures with the limits the read quotes state,
+    as a section for the ledger answer ("" when there is none). Run once per set of limits;
+    trying counts for the gate's comparison check even when no spec passes."""
+    limits = list(dict.fromkeys(tool_module.comparable_limits(question, mem.ledger)))
+    limits = limits[:CHECK_MAX_LIMITS]
+    if not limits or limits == mem.condition_limits:
+        return mem.condition_block if limits else ""
+    mem.condition_limits, mem.condition_tried = limits, True
+    mem.condition_block = _run_figures_check(question, limits)
+    result = re.search(r"## Result: (\w+)", mem.condition_block)
+    mem.gate_events.append(
+        f"figures checked in code: {result[1]}" if result else "figures: no verified comparison"
+    )
+    return mem.condition_block
+
+
+def _run_figures_check(question: str, limits: list[tuple[str, str]]) -> str:
+    """The model maps figures and limits to a condition tree; code verifies every figure
+    against the texts, evaluates it and writes the section ("" on any failure)."""
+    listed = "\n".join(f'[{i}] "{s}" [Source: {r}]' for i, (r, s) in enumerate(limits, 1))
+    try:
+        reply = ollama_client.generate(
+            CHAT_CONDITION_SYSTEM,
+            CHAT_CONDITION_PROMPT.format(question=question, limits=listed),
+            temperature=0.0,
+            model_id=ollama_client.QUERY_MODEL,
+        )
+    except Exception:
+        return ""
+    spec = threshold.verified(threshold.spec_from_reply(reply), question, limits)
+    if spec is None:
+        return ""
+    evaluation = tool_module._evaluate_condition_impl(spec.facts, spec.condition)  # pyright: ignore[reportPrivateUsage]
+    return threshold.block(evaluation, spec.quotes, CHAT_CONDITION_BLOCK[lang.detect(question)])
+
+
+def _with_check(answer: str, check: str) -> str:
+    """`answer` with code's comparison right after its direct answer (before the first
+    `## ` section), so the reader sees the figures decided before the provisions."""
+    if not check:
+        return answer
+    m = re.search(r"^## ", answer, re.M)
+    if m is None:
+        return f"{answer}\n\n{check}"
+    return f"{answer[: m.start()]}{check}\n\n{answer[m.start() :]}"
 
 
 def _ledger_view(

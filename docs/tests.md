@@ -62,7 +62,9 @@ Prefer a compact suite of high-signal unit + integration tests over a large volu
 - Offline: `tests/conftest.py` blocks every socket connect. Stub Ollama, Tavily and the pinned
   daemon (`ollama_client.host`) instead of reaching them.
 - Hermetic: `conftest.py` disables `load_dotenv`, so the developer's `.env` never changes test
-  results (CI has none), and hashes test passwords at bcrypt's minimum cost.
+  results (CI has none), hashes test passwords at bcrypt's minimum cost, and points the
+  reranker at a missing GGUF, so no test loads the developer's model (several xdist workers
+  loading it on the GPU at once aborted them).
 - The gate runs the suite in parallel (`pytest-xdist`, `-n auto`): `AppTest` is ~3.5× slower
   under coverage, and the suite must stay ≤ 60 s.
 - Integration test (PRD §9 step 9): upload → ingest → chat → research, end-to-end.

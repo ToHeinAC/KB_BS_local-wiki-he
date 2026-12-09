@@ -33,11 +33,13 @@ import ontology_graph
 import ontology_query
 import ontology_store
 import ontology_time
+import quantity
 import refs
 import retrieval
 import run_memory
 import wiki_engine
 from prompts import (
+    CHAT_CONDITION_UNCHECKED,
     CHAT_COVERAGE_CORE,
     CHAT_COVERAGE_GAP,
     CHAT_COVERAGE_TERMS,
@@ -933,12 +935,14 @@ def _raw_text(ref: str) -> str:
 
 def _unmatched_quotes(answer: str, raw_cited: set[str]) -> str | None:
     """Once per run: reject quotes that are not word for word in any cited original. An
-    ellipsis splits a quote into parts that must each be found."""
+    ellipsis splits a quote into parts that must each be found. The question counts as a
+    source: an answer quotes its figures to apply the rule to them."""
     mem = run_memory.current()
     quotes = [q for q in _QUOTE_RE.findall(answer) if len(q.split()) >= QUOTE_MIN_WORDS]
     if mem is None or mem.quote_nudged or not quotes:
         return None
-    corpus = " ".join(_plain(_raw_text(ref)) for ref in sorted(raw_cited))
+    texts = [mem.question, *(_raw_text(ref) for ref in sorted(raw_cited))]
+    corpus = " ".join(_plain(t) for t in texts)
     missing = [
         q
         for q in quotes
@@ -1078,6 +1082,30 @@ def _thin_nudge(answer: str) -> str | None:
     return CHAT_THIN_FINDINGS.format(refs=_tags(thin[:5]))
 
 
+def comparable_limits(question: str, ledger: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The `ledger` quotes stating a figure in a unit of a figure the question gives: the
+    limits that question's figures are to be compared with."""
+    wanted = quantity.dims(question)
+    return [(r, s) for r, s in ledger if wanted & quantity.dims(s)] if wanted else []
+
+
+def _condition_unchecked() -> str | None:
+    """Once per run: reject an answer while the question gives figures, a read source
+    states a limit in the same unit, and no comparison ran (evaluate_condition, or the
+    closing step's own): deciding PASS/FAIL in prose gets the arithmetic and the "or" wrong."""
+    mem = run_memory.current()
+    if mem is None or mem.condition_nudged or mem.conditions or mem.condition_tried:
+        return None
+    limits = comparable_limits(mem.question, mem.ledger)
+    if not limits:
+        return None
+    mem.condition_nudged = True
+    figures = [q.text for q in quantity.find(mem.question)]
+    return CHAT_CONDITION_UNCHECKED.format(
+        figures=", ".join(figures), limits=_tags(list(dict.fromkeys(r for r, _ in limits))[:3])
+    )
+
+
 def _submit_chat_impl(answer: str, sources: list[str] | None = None) -> str:
     words = len(re.findall(r"\w+", answer or ""))
     cited = set(_RAW_CITE_RE.findall(answer or ""))
@@ -1101,6 +1129,7 @@ def _submit_chat_impl(answer: str, sources: list[str] | None = None) -> str:
         or _thin_nudge(answer or "")
         or _unmatched_quotes(answer or "", raw_unique)
         or _open_refs_missing(answer or "", raw_unique)
+        or _condition_unchecked()
         or _low_confidence_nudge()
         or _superseded_nudge(raw_unique)
     )
@@ -1116,6 +1145,7 @@ _ONCE_FLAGS = (
     "thin_nudged",
     "quote_nudged",
     "open_refs_nudged",
+    "condition_nudged",
     "low_conf_nudged",
     "validity_nudged",
 )
@@ -1856,13 +1886,31 @@ def _fmt_val(v: object) -> str:
 _FACT_OPS = {*_CMP_OPS, "in", "contains", "between"}
 
 
+class _UnitMismatch(Exception):
+    """Two figures with units of different dimensions ("15 g/300 kg" vs "15 g")."""
+
+
+def _magnitudes(fact: Any, *limits: Any) -> tuple[Any, ...]:
+    """`fact` and `limits` as base-unit numbers when all are figures with units
+    ("20 g", "15 Gramm pro 100 Kilogramm"); unchanged otherwise. Code converts the
+    units, so the model never does the arithmetic."""
+    found = [quantity.parse(x) if isinstance(x, str) else None for x in (fact, *limits)]
+    if any(q is None for q in found):
+        return (fact, *limits)
+    qs = [q for q in found if q is not None]
+    if len({q.dim for q in qs}) > 1:
+        raise _UnitMismatch(" vs ".join(q.dim for q in qs))
+    return tuple(q.value for q in qs)
+
+
 def _eval_fact_op(o: str, node: dict[str, Any], facts: dict[str, Any]) -> tuple[bool, str]:
     """(result, trace line) of one leaf comparison against a named fact."""
     name = node["fact"]
     v = facts[name]
     if o in _CMP_OPS:
         t = node["value"]
-        return bool(_CMP_OPS[o](v, t)), f"{name} {o} {_fmt_val(t)}  (= {_fmt_val(v)})"
+        a, b = _magnitudes(v, t)
+        return bool(_CMP_OPS[o](a, b)), f"{name} {o} {_fmt_val(t)}  (= {_fmt_val(v)})"
     if o == "in":
         t = list(node["value"])
         return v in t, f"{name} in {t}  (= {_fmt_val(v)})"
@@ -1870,7 +1918,8 @@ def _eval_fact_op(o: str, node: dict[str, Any], facts: dict[str, Any]) -> tuple[
         t = node["value"]
         return str(t) in str(v), f"{name} contains {_fmt_val(t)}  (= {_fmt_val(v)})"
     low, high = node["low"], node["high"]  # "between"
-    return low <= v <= high, (
+    x, lo, hi = _magnitudes(v, low, high)
+    return bool(lo <= x <= hi), (
         f"{name} between {_fmt_val(low)} and {_fmt_val(high)}  (= {_fmt_val(v)})"
     )
 
@@ -1900,6 +1949,9 @@ def _eval_node(node: object, facts: dict[str, Any], trace: list[tuple[bool, str]
     except TypeError as exc:
         trace.append((False, f"Error: type mismatch in op {o!r}: {exc}"))
         return False
+    except _UnitMismatch as exc:
+        trace.append((False, f"Error: unit mismatch in op {o!r}: {exc}"))
+        return False
     trace.append((r, line))
     return r
 
@@ -1925,7 +1977,11 @@ def _evaluate_condition_impl(facts: object, condition: object) -> str:
 
 @tool(description=EVALUATE_CONDITION_DESCRIPTION)
 def evaluate_condition(facts: dict[str, Any], condition: dict[str, Any]) -> str:
-    return _evaluate_condition_impl(facts, condition)
+    result = _evaluate_condition_impl(facts, condition)
+    mem = run_memory.current()
+    if mem is not None and "## Result:" in result:
+        mem.conditions.append(result)
+    return result
 
 
 TOOLS = [
