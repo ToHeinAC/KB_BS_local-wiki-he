@@ -1,6 +1,7 @@
 """Research page of the Broadsheet frontend (src/gui_research.py)."""
 
 import asyncio
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -436,3 +437,26 @@ async def test_long_questions_wrap_in_the_research_fields(
     (follow_up,) = user.find("followup").elements
     assert isinstance(follow_up, ui.textarea)
     assert "autogrow" in follow_up.props
+
+
+async def test_a_spinner_turns_while_the_research_runs(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = threading.Event()
+
+    def slow(q: str, ctx: str) -> Iterator[dict[str, Any]]:
+        yield {"type": "tool_call", "name": "wiki_search", "args": {"query": q}}
+        gate.wait(5)
+        yield {"type": "final_answer", "content": ANSWER, "report_path": REPORT}
+
+    monkeypatch.setattr(agent, "run_research_agent", slow)
+    await _open(user)
+    await _start(user)
+    try:
+        await _see(user, "Researching…")
+        (spinner,) = user.find("working-spinner").elements
+        assert isinstance(spinner, ui.spinner)
+    finally:
+        gate.set()
+    await _see(user, "Research report")
+    await user.should_not_see(marker="working-spinner")

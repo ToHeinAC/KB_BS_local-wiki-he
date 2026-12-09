@@ -61,7 +61,9 @@ the codebase. `scripts/run_app.py` reads `FRONTEND` and starts the matching serv
   "How the answer ran", live while it runs, so it sits at the top; the conversation's questions, New conversation), the reading column (question as headline, answer, actions, the follow-up banner, the input — an autogrowing textarea, so a long question wraps instead of scrolling out of view; Enter asks, Shift+Enter breaks the line, and Research's question and follow-up fields work the same)
   and a margin column of numbered source notes. A Fast answer streams: the worker appends each piece to
   `chat.live["partial"]` (`ollama_client.generate_stream` via `query_with_sources(on_token=…)`) and a timer in the
-  reading column shows the growing text until the finished, citation-numbered answer replaces it. The timeline is `src/gui_trace.py`, shared with Research: agent steps
+  reading column shows the growing text until the finished, citation-numbered answer replaces it. While an
+  answer is being worked out (both modes), a spinner turns beside the status line (`working-spinner`; Research the same
+  beside "Researching…"). The timeline is `src/gui_trace.py`, shared with Research: agent steps
   stamped with their arrival time become dated items that fold open to the detail. A tool call shows its arguments as
   `key: value` pairs in its title; a tool result's title carries a one-line summary (`gui_trace.summarize`: hits, the
   file read, no results, or the first line), folded open it lists each hit's file, and the complete, uncut tool output

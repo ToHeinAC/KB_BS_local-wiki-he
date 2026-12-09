@@ -413,3 +413,53 @@ async def test_a_long_question_wraps_in_the_chat_field(user: User) -> None:
     await _open(user)
     (field,) = user.find("chat-input").elements
     assert_wrapping_query_field(field)
+
+
+async def test_a_spinner_turns_while_a_deep_answer_is_researched(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = threading.Event()
+
+    def agent(q: str, carry: list[str] | None = None) -> Iterator[dict[str, Any]]:
+        yield {"type": "tool_call", "name": "raw_search", "args": {"q": q}}
+        gate.wait(5)
+        yield {"type": "final_answer", "content": ANSWER, "sources": ["ai.md"], "wiki_sources": []}
+
+    monkeypatch.setattr(chat_agent, "run_chat_agent", agent)
+    monkeypatch.setattr(tools, "current_run_audit", lambda db=None: None)
+    await _open(user)
+    (toggle,) = user.find("mode").elements
+    assert isinstance(toggle, ui.toggle)
+    toggle.set_value("Deep")
+    await _ask(user, "Deep question")
+    try:
+        await user.should_see("the steps appear on the left", retries=100)
+        (spinner,) = user.find("working-spinner").elements
+        assert isinstance(spinner, ui.spinner)
+        assert spinner.visible
+    finally:
+        gate.set()
+    await user.should_see("Deep answer", retries=100)
+    await user.should_not_see(marker="working-spinner")
+
+
+async def test_a_spinner_turns_until_a_fast_answer_is_written(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = threading.Event()
+
+    def query(q: str, on_token: Any = None) -> dict[str, Any]:
+        gate.wait(5)
+        return FAST
+
+    monkeypatch.setattr(wiki_engine, "query_with_sources", query)
+    await _open(user)
+    await _ask(user, "Q")
+    try:
+        await user.should_see("Searching the wiki and the originals", retries=100)
+        (spinner,) = user.find("working-spinner").elements
+        assert isinstance(spinner, ui.spinner)
+    finally:
+        gate.set()
+    await user.should_see("Fast answer", retries=100)
+    await user.should_not_see(marker="working-spinner")

@@ -367,7 +367,9 @@ class ResearchView:
         run = self.run
         if run.running:
             ui.label(run.question).classes("headline m")
-            ui.label("Researching…").classes("muted")
+            with ui.row().classes("items-center no-wrap gap-2"):
+                ui.spinner(size="1.4em").mark("working-spinner")
+                ui.label("Researching…").classes("muted")
         elif run.answer.strip():
             self._render_answer()
         elif run.error:

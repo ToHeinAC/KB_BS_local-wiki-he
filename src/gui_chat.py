@@ -392,10 +392,12 @@ class ChatView:
         ui.label(live["question"]).classes("headline m")
         if live["interpreted"]:
             ui.label(f"Interpreted as: {live['interpreted']}").classes("muted")
-        if "partial" not in live:
-            ui.label("Working… the steps appear on the left.").classes("muted")
-            return
-        hint = ui.label("Searching the wiki and the originals…").classes("muted")
+        with ui.row().classes("items-center no-wrap gap-2"):
+            ui.spinner(size="1.4em").mark("working-spinner")
+            if "partial" not in live:
+                ui.label("Working… the steps appear on the left.").classes("muted")
+                return
+            hint = ui.label("Searching the wiki and the originals…").classes("muted")
         text = ui.markdown("").classes("prose")
 
         def show() -> None:
