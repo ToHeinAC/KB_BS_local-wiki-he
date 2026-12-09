@@ -71,7 +71,7 @@ Edit `.env` (copied from `.env.example`). The essentials to get started:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OLLAMA_MODEL` | `gemma4:e4b` | Ollama model to use |
+| `OLLAMA_MODEL` | `gemma4:e4b` | Ollama model to use; `qwen4:35b-a3b` is tuned for too ([docs/models.md](docs/models.md)) |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama server URL — the fallback when GPU pinning is off or impossible |
 | `OLLAMA_PIN_GPU` | `auto` | Keeps models on **one** GPU: the app starts its own `ollama serve` pinned to the emptiest card that fits (94 → 170 tok/s here). `off` uses `OLLAMA_HOST` as-is. See [docs/gpu.md](docs/gpu.md) |
 | `TAVILY_API_KEY` | — | Required only for the Research page (web search) |

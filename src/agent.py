@@ -29,7 +29,6 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_core.runnables import Runnable, RunnableConfig
-from langchain_ollama import ChatOllama
 from langgraph.graph import (  # pyright: ignore[reportMissingTypeStubs]
     END,
     START,
@@ -81,21 +80,20 @@ def _bound_tools() -> list[Any]:
 
 
 def _build_llm() -> Runnable[LanguageModelInput, BaseMessage]:
-    return ChatOllama(
-        model=ollama_client.QUERY_MODEL,
-        base_url=ollama_client.host(),
-        temperature=0.3,
-        client_kwargs={"timeout": LLM_TIMEOUT},  # ChatOllama drops a bare timeout=
-    ).bind_tools(_bound_tools())  # pyright: ignore[reportUnknownMemberType]  # bare Callable
+    return chat_agent.query_llm(_bound_tools(), LLM_TIMEOUT, 0.3)
 
 
 def _build_graph(
     llm: Runnable[LanguageModelInput, BaseMessage], directive: str = ""
 ) -> CompiledStateGraph[MessagesState]:
     nudge = RESEARCH_BUDGET_NUDGE + (f"\n\n{directive}" if directive else "")
+    trimmed: frozenset[int] = frozenset()
 
     def agent_node(state: MessagesState) -> dict[str, Any]:
-        msgs = list(state["messages"])
+        nonlocal trimmed
+        # Over the window Ollama would drop the oldest turns, the question first: trim old
+        # tool results as Deep chat does (same budget, same prompt-cache-friendly cuts).
+        msgs, trimmed = chat_agent._fit_window(list(state["messages"]), trimmed)  # pyright: ignore[reportPrivateUsage]
         ai_count = sum(1 for m in msgs if isinstance(m, AIMessage))
         if ai_count >= NUDGE_AT:
             msgs = [*msgs, HumanMessage(content=nudge)]

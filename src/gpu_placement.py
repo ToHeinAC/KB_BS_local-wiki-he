@@ -110,13 +110,22 @@ def pinning_off(mode: str | None) -> bool:
 
 
 def plan(
-    required_gib: float, mode: str | None = "auto", headroom_gib: float = HEADROOM_GIB
+    required_gib: float,
+    mode: str | None = "auto",
+    headroom_gib: float = HEADROOM_GIB,
+    largest_gib: float | None = None,
 ) -> Placement:
-    """Pick the card for a model needing `required_gib`.
+    """Pick the card for models needing `required_gib` together.
 
     `mode` is the raw value of a `*_PIN_GPU` env var: "auto" pins to the emptiest
     card that fits and otherwise leaves the model split; an integer forces that
     card and skips the estimate; "off" disables pinning entirely.
+
+    `largest_gib`, the biggest single model, is the second chance in "auto": when all
+    of them do not fit one card but it does, the card is still pinned. The smaller
+    models then spill to host RAM or are evicted between uses (measured: the embedder
+    beside Qwen4 answers in milliseconds from the CPU), which beats splitting every
+    token of the main model across cards.
     """
     if pinning_off(mode):
         return Placement(None, "pinning disabled")
@@ -141,12 +150,25 @@ def plan(
     if len(devices) < 2:
         return Placement(None, f"only one GPU ({devices[0].name}); nothing to split across")
 
+    return _emptiest(devices, required_gib, headroom_gib, largest_gib)
+
+
+def _emptiest(
+    devices: list[Gpu], required_gib: float, headroom_gib: float, largest_gib: float | None
+) -> Placement:
+    """ "auto" on two or more cards: the emptiest one, if the models (or the largest) fit."""
     best = max(devices, key=lambda g: g.free_gib)
     if best.free_gib >= required_gib + headroom_gib:
         return Placement(
             best.index,
             f"fits on GPU {best.index} alone (needs ~{required_gib:.1f} GiB, "
             f"{best.free_gib:.1f} GiB free) — no cross-GPU hop per token",
+        )
+    if largest_gib is not None and best.free_gib >= largest_gib + headroom_gib:
+        return Placement(
+            best.index,
+            f"the largest model fits on GPU {best.index} alone (~{largest_gib:.1f} of "
+            f"{best.free_gib:.1f} GiB free); the smaller ones share it or run from RAM",
         )
     return Placement(
         None,

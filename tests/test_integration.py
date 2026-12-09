@@ -108,3 +108,23 @@ def test_second_source_merges_into_existing_page_no_duplicate(wiki_dir, monkeypa
     sources = post.metadata["sources"]
     assert isinstance(sources, list)
     assert "strlschv.md" in sources
+
+
+def test_qwen4_round_trip_switches_thinking_off_on_every_call(wiki_dir, monkeypatch):
+    """With every role on Qwen4, ingest and query behave as with the default model, and
+    each call sends think=False (Qwen4 thinks at "high" when the field is omitted) plus
+    the same load-time options, so Ollama never reloads the model between calls."""
+    for role in ("MODEL", "INGEST_MODEL", "QUERY_MODEL", "FAST_MODEL"):
+        monkeypatch.setattr(ollama_client, role, "qwen4:35b-a3b")
+    mock = _mock(monkeypatch)
+
+    result = wiki_engine.ingest("StrlSchG dose limit 20 mSv", "strlschg.md")
+    assert "dose-limit.md" in result["created"]
+    out = wiki_engine.query_with_sources("Was ist der Jahresdosisgrenzwert?")
+    assert "20 mSv" in out["answer"]
+
+    calls = [c.kwargs for c in mock.generate.call_args_list]
+    assert len(calls) >= 2
+    assert all(kw["think"] is False for kw in calls)
+    loads = {(kw["options"]["num_ctx"], kw["options"]["draft_num_predict"]) for kw in calls}
+    assert loads == {(ollama_client.NUM_CTX, 0)}

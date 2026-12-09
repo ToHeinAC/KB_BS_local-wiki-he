@@ -953,3 +953,23 @@ def test_the_gate_judges_the_ledger_answer_before_code_adds_the_omitted_quotes(m
     assert out is not None
     assert "## Weitere Belege aus den Quellen" in out
     assert mem.ledger_drafts == [out]
+
+
+def test_build_llm_for_qwen4_switches_thinking_off_and_samples_as_qwen_recommends(monkeypatch):
+    # Qwen4 thinks at "high" when `think` is omitted, so reasoning=None is not "off" for it.
+    monkeypatch.setattr(chat_agent.ollama_client, "host", lambda: "http://127.0.0.1:11434")
+    monkeypatch.setattr(chat_agent.ollama_client, "QUERY_MODEL", "qwen4:35b-a3b")
+    llm: Any = chat_agent._build_llm()
+    assert llm.bound.reasoning is False
+    assert (llm.bound.temperature, llm.bound.top_p, llm.bound.top_k) == (0.7, 0.8, 20)
+    # Every request carries the same runtime options as ollama_client's calls, or Ollama
+    # reloads the model on each switch between ingest/search and Deep chat.
+    opts = llm.kwargs["options"]
+    assert opts["draft_num_predict"] == 0
+    assert opts["num_ctx"] == chat_agent.ollama_client.NUM_CTX
+    assert opts["temperature"] == 0.7
+
+
+def test_thinking_reserves_more_of_the_window_for_the_answer():
+    assert chat_agent.window_chars(32768, thinking=False) == (32768 - 8192) * 3
+    assert chat_agent.window_chars(65536, thinking=True) == (65536 - 16384) * 3

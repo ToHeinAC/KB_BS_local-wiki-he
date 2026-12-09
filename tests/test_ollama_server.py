@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 import gpu_placement
 import ollama_server
 
+_REAL_SERVING = ollama_server._serving  # the autouse fixture below replaces it per test
+
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
@@ -113,6 +115,7 @@ def test_pinning_off_uses_the_configured_host(monkeypatch):
 
 def test_a_model_too_big_for_one_card_stays_on_the_shared_daemon(monkeypatch):
     monkeypatch.setattr(ollama_server, "required_gib", lambda host: 40.0)
+    monkeypatch.setattr(ollama_server, "largest_gib", lambda host: 40.0)
     _spawns(monkeypatch)
     status = ollama_server.status()
     assert status["host"] == "http://localhost:11434"
@@ -203,6 +206,7 @@ def test_a_running_pinned_daemon_is_adopted_even_when_no_card_has_room_left(monk
     # After a restart the daemon still holds the model, so its own card looks full and the
     # plan finds no card that fits; falling back would load the model a second time.
     monkeypatch.setattr(ollama_server, "required_gib", lambda host: 40.0)
+    monkeypatch.setattr(ollama_server, "largest_gib", lambda host: 40.0)
     monkeypatch.setattr(ollama_server, "_serving", lambda base, **k: True)
     on_card0 = _environ(OLLAMA_HOST="127.0.0.1:11435", CUDA_VISIBLE_DEVICES="0")
     monkeypatch.setattr(ollama_server, "_environs", lambda: iter([on_card0]))
@@ -448,3 +452,74 @@ def test_models_dir_prefers_the_fullest_store(monkeypatch, tmp_path):
         lambda: (None, str(empty), str(tmp_path / "x"), str(full)),
     )
     assert ollama_server.find_models_dir() == str(full)
+
+
+# --- per-family VRAM and window (model_profile) --------------------------------
+
+_QWEN4_TAGS = {
+    "models": [
+        {"name": "qwen4:35b-a3b", "size": 36 * gpu_placement.GIB},  # n-gram table incl.
+        {"name": "embed:1b", "size": 1 * gpu_placement.GIB},
+        {"name": "ocr:3b", "size": 7 * gpu_placement.GIB},
+    ]
+}
+
+
+def _qwen4_roles(monkeypatch):
+    monkeypatch.setenv("OLLAMA_MODEL", "qwen4:35b-a3b")
+    for key in ("QUERY_MODEL", "INGEST_MODEL", "FAST_MODEL"):
+        monkeypatch.setenv(key, "")
+    monkeypatch.setenv("EMBED_MODEL", "embed:1b")
+    monkeypatch.setenv("OCR_MODEL", "ocr:3b")
+    monkeypatch.setattr(ollama_server, "_get_json", lambda url, timeout=3.0: _QWEN4_TAGS)
+
+
+def test_a_profile_vram_estimate_replaces_a_misleading_blob_size(monkeypatch):
+    _qwen4_roles(monkeypatch)
+    assert ollama_server.required_gib("http://x") == pytest.approx(
+        21.0 + 1.0 + 7.0 + gpu_placement.COMPUTE_OVERHEAD_GIB
+    )
+    assert ollama_server.largest_gib("http://x") == pytest.approx(
+        21.0 + gpu_placement.COMPUTE_OVERHEAD_GIB
+    )
+
+
+def test_qwen4_is_pinned_to_one_card_although_all_roles_do_not_fit(monkeypatch):
+    _qwen4_roles(monkeypatch)
+    monkeypatch.setattr(
+        gpu_placement,
+        "gpus",
+        lambda: [
+            gpu_placement.Gpu(index=0, name="card0", total_gib=24.0, free_gib=23.9),
+            gpu_placement.Gpu(index=1, name="card1", total_gib=24.0, free_gib=23.9),
+        ],
+    )
+    seen = _spawns(monkeypatch)
+    status = ollama_server.status()
+    assert status["pinned"]
+    assert seen["gpu_index"] == 0
+
+
+def test_spawn_window_follows_the_main_model_profile_when_unset(monkeypatch):
+    started = {}
+    monkeypatch.delenv("INGEST_NUM_CTX", raising=False)
+    monkeypatch.setenv("OLLAMA_MODEL", "qwen4:35b-a3b")
+    monkeypatch.setattr(ollama_server.shutil, "which", lambda name: "/usr/bin/ollama")
+    monkeypatch.setattr(ollama_server, "find_models_dir", lambda: None)
+    monkeypatch.setattr(
+        ollama_server.subprocess, "Popen", lambda cmd, **kw: started.update(**kw) or "proc"
+    )
+    ollama_server._spawn(11435, 1)
+    assert started["env"]["OLLAMA_CONTEXT_LENGTH"] == "65536"
+
+
+def test_the_health_probe_asks_for_the_version_not_the_model_list(monkeypatch):
+    # Ollama 0.40.21 takes ~1.4 s for /api/tags on a store holding qwen4, beyond the probe's
+    # timeout, so a freshly started pinned daemon never looked up and every start fell back
+    # to the shared daemon. /api/version answers in well under a millisecond.
+    seen: list[str] = []
+    monkeypatch.setattr(
+        ollama_server, "_get_json", lambda url, timeout=3.0: seen.append(url) or {"version": "x"}
+    )
+    assert _REAL_SERVING("http://127.0.0.1:11435") is True
+    assert seen == ["http://127.0.0.1:11435/api/version"]

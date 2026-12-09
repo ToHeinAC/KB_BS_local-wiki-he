@@ -211,3 +211,35 @@ def test_quick_research_without_a_level_read_starts_as_before(monkeypatch):
     fake = _patch_llm(monkeypatch, [AIMessage(content="ok")])
     list(agent.run_research_agent("Wie werden Rückstände entlassen?"))
     assert not any(isinstance(m, ToolMessage) for m in fake.calls[0])
+
+
+# --- context window: Quick research sends the app-wide window and trims like Deep chat ---
+
+
+def test_build_llm_sends_the_app_wide_window_and_qwen4_settings(monkeypatch):
+    monkeypatch.setattr(agent.ollama_client, "host", lambda: "http://127.0.0.1:11434")
+    llm: Any = agent._build_llm()
+    assert llm.bound.num_ctx == agent.ollama_client.NUM_CTX
+    monkeypatch.setattr(agent.ollama_client, "QUERY_MODEL", "qwen4:35b-a3b")
+    llm = agent._build_llm()
+    assert llm.bound.reasoning is False
+    assert llm.kwargs["options"]["draft_num_predict"] == 0
+    assert llm.kwargs["options"]["temperature"] == 0.3
+
+
+def test_quick_research_trims_old_tool_results_to_fit_the_window():
+    # Without a trim Ollama drops the oldest turns of an over-long prompt, the question first.
+    from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+
+    big = [
+        ToolMessage(
+            content=f"## Wiki: p{i}.md\n" + "x" * 50_000, name="wiki_read", tool_call_id=str(i)
+        )
+        for i in range(3)
+    ]
+    fake: Any = FakeLLM([AIMessage(content="answer")])
+    graph = agent._build_graph(fake)
+    graph.invoke({"messages": [SystemMessage(content="sys"), HumanMessage(content="q?"), *big]})
+    sent = fake.calls[0]
+    assert sum(len(str(m.content)) for m in sent) <= agent.chat_agent.WINDOW_CHARS
+    assert [m.content for m in sent[:2]] == ["sys", "q?"]

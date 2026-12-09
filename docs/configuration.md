@@ -5,7 +5,8 @@ Copy it to `.env` (gitignored, never committed) and adjust.
 
 | Var | Default | Purpose |
 |---|---|---|
-| `OLLAMA_MODEL` | `gemma4:e4b` | Override model |
+| `OLLAMA_MODEL` | `gemma4:e4b` | Main LLM. The model's family sets thinking, sampling, window and VRAM estimate for every request ([models.md](models.md)); `qwen4:35b-a3b` is supported. |
+| `LLM_THINK` | profile (off) | Reasoning for every role: `off`, `on`, `low`, `medium`, `high`. Empty or unusable = the family default (Qwen4: `false`; others: not sent). Reasoning tokens count against the window, so Deep chat then keeps twice the answer reserve. |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama endpoint the app falls back to. A **remote** value is never hijacked by the pinned daemon. Callers must use `ollama_client.host()`, not this var. |
 | `OLLAMA_PIN_GPU` | `auto` | GPU placement for Ollama. `auto` starts an app-managed `ollama serve` pinned to the emptiest card that fits the configured models; a bare index forces that card; `off` uses `OLLAMA_HOST` as-is. Every failure falls back to `OLLAMA_HOST`. See [docs/gpu.md](gpu.md). |
 | `OLLAMA_PIN_PORT` | `11435` | Port for the pinned daemon. Deliberately not `11434` — the system daemon and the box's other apps keep that one. An already-serving port is adopted, not duplicated. |
@@ -27,7 +28,7 @@ Copy it to `.env` (gitignored, never committed) and adjust.
 | `GRAPH_MAX_NODES` | `4000` | Guardrail for the neural renderer: above this the payload keeps the best-connected nodes and flags `truncated`. The force layout, not the analytics, is what degrades first. |
 | `TAVILY_API_KEY` | — | Required for the Research page (web search). |
 | `MAX_INGEST_CHARS` | `40000` | Chunk size for ingest; documents exceeding this are split into sequential chunks |
-| `INGEST_NUM_CTX` | `32768` | KV context cap on every `generate()`/`chat()` call and on the Deep chat agent (one window everywhere: a different `num_ctx` makes Ollama reload the model) — bounds the ggml compute graph so wide-graph models (gemma4:e4b) don't hit `GGML_SCHED_MAX_SPLIT_INPUTS`. Allocated *per slot*, so the pinned daemon runs `OLLAMA_NUM_PARALLEL=1` on a single GPU — with the shared daemon's 4 slots the cap is multiplied away. A crashed worker is retried once at half this value. |
+| `INGEST_NUM_CTX` | family (32768; Qwen4 65536) | KV context cap on every `generate()`/`chat()` call and on the Deep chat and Quick research agents (one window everywhere: a different `num_ctx` makes Ollama reload the model) — bounds the ggml compute graph so wide-graph models (gemma4:e4b) don't hit `GGML_SCHED_MAX_SPLIT_INPUTS`. Allocated *per slot*, so the pinned daemon runs `OLLAMA_NUM_PARALLEL=1` on a single GPU — with the shared daemon's 4 slots the cap is multiplied away. A crashed worker is retried once at half this value. |
 | `DATA_ROOT` | `data` | Root for all databases. Each DB is an isolated subtree `$DATA_ROOT/<db>/{raw,chunks,index,wiki}`; users live in `$DATA_ROOT/users.json`. Replaces the old per-dir `WIKI_DIR`/`RAW_DIR`/`CHUNKS_DIR`/`INDEX_DIR` vars (paths now derive from `db_context` + active DB). |
 | `INGEST_QA` | `1` | Run `qa_gen` during ingest (hypothetical questions). Set `0` to disable. |
 | `STALE_AFTER_DAYS` | `365` | Default freshness window: a page with no `expires_after_days` is flagged stale when `updated` is older than this. |

@@ -1,0 +1,130 @@
+"""Per-family request settings (src/model_profile.py).
+
+What is pinned here: an unknown family (gemma4:e4b, the default) is sent exactly what it
+was sent before profiles existed, while a Qwen4 tag gets thinking switched off explicitly
+(it thinks at "high" when the field is omitted), Qwen's non-thinking sampling tails and
+the measured window/VRAM. LLM_THINK and INGEST_NUM_CTX override, and a bad value never
+raises.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
+import model_profile
+
+QWEN4 = "qwen4:35b-a3b"
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    monkeypatch.delenv("LLM_THINK", raising=False)
+    monkeypatch.delenv("INGEST_NUM_CTX", raising=False)
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        QWEN4,
+        "qwen4:latest",
+        "MobiusDevelopment/Qwen4-35B-A3B-A8E4-128K",
+        "hf.co/Qwen/Qwen4-35B-A3B",
+    ],
+)
+def test_qwen4_tags_get_the_qwen4_profile(tag):
+    assert model_profile.profile(tag).name == "qwen4"
+
+
+@pytest.mark.parametrize("tag", ["gemma4:e4b", "qwen3.5:27b", "qwen3:30b", "", "qwen40:1b"])
+def test_other_tags_get_the_default_profile(tag):
+    assert model_profile.profile(tag).name == "default"
+
+
+def test_the_default_profile_sends_what_was_sent_before():
+    # No think field (a non-thinking model would reject think=True) and no extra options.
+    assert model_profile.request("gemma4:e4b", 0.3, 32768) == {
+        "options": {"temperature": 0.3, "num_ctx": 32768}
+    }
+
+
+def test_qwen4_switches_thinking_off_and_samples_as_qwen_recommends():
+    kw = model_profile.request(QWEN4, 0.2, 65536)
+    assert kw["think"] is False
+    assert kw["options"] == {
+        "top_p": 0.8,
+        "top_k": 20,
+        "draft_num_predict": 0,
+        "temperature": 0.2,
+        "num_ctx": 65536,
+    }
+
+
+def test_the_caller_temperature_and_window_win_over_the_profile():
+    kw = model_profile.request(QWEN4, 0.0, 4096, top_k=5)
+    assert (kw["options"]["temperature"], kw["options"]["num_ctx"]) == (0.0, 4096)
+    assert kw["options"]["top_k"] == 5
+
+
+@pytest.mark.parametrize(
+    ("raw", "want"),
+    [
+        ("low", "low"),
+        ("MEDIUM", "medium"),
+        ("high", "high"),
+        ("off", False),
+        ("false", False),
+        ("0", False),
+        ("on", True),
+        ("true", True),
+    ],
+)
+def test_llm_think_overrides_every_family(monkeypatch, raw, want):
+    monkeypatch.setenv("LLM_THINK", raw)
+    assert model_profile.think(QWEN4) == want
+    assert model_profile.think("gemma4:e4b") == want
+
+
+@pytest.mark.parametrize("raw", ["", "  ", "xhigh", "bogus"])
+def test_an_unset_or_unusable_llm_think_keeps_the_profile(monkeypatch, raw):
+    # xhigh/max exist in Ollama but not in the SDK's Literal, which would raise per call.
+    monkeypatch.setenv("LLM_THINK", raw)
+    assert model_profile.think(QWEN4) is False
+    assert model_profile.think("gemma4:e4b") is None
+
+
+def test_thinks_is_true_only_for_an_enabled_level(monkeypatch):
+    assert not model_profile.thinks(QWEN4)
+    assert not model_profile.thinks("gemma4:e4b")
+    monkeypatch.setenv("LLM_THINK", "low")
+    assert model_profile.thinks(QWEN4)
+
+
+def test_context_window_comes_from_the_profile_unless_set(monkeypatch):
+    assert model_profile.context_window("gemma4:e4b") == 32768
+    assert model_profile.context_window(QWEN4) == 65536
+    monkeypatch.setenv("INGEST_NUM_CTX", "16384")
+    assert model_profile.context_window(QWEN4) == 16384
+
+
+@pytest.mark.parametrize("raw", ["", "lots", "-5", "0"])
+def test_an_unusable_context_setting_falls_back_to_the_profile(monkeypatch, raw):
+    monkeypatch.setenv("INGEST_NUM_CTX", raw)
+    assert model_profile.context_window(QWEN4) == 65536
+
+
+def test_vram_estimate_overrides_only_where_the_blob_misleads():
+    # The Qwen4 blob is 36 GB, but its n-gram table stays in host RAM: ~21 GiB on the card.
+    assert model_profile.vram_gib(QWEN4) == pytest.approx(21.0)
+    assert model_profile.vram_gib("gemma4:e4b") is None
+
+
+def test_deep_chat_sampling_per_family():
+    assert model_profile.chat_sampling("gemma4:e4b") == {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+    }
+    assert model_profile.chat_sampling(QWEN4) == {"temperature": 0.7, "top_p": 0.8, "top_k": 20}

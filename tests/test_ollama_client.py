@@ -235,3 +235,53 @@ def test_vision_failure_raises(monkeypatch):
 def test_host_delegates_to_the_pinned_daemon(monkeypatch):
     monkeypatch.setattr(ollama_client.ollama_server, "host", lambda: "http://127.0.0.1:11435")
     assert ollama_client.host() == "http://127.0.0.1:11435"
+
+
+# --- per-family settings (model_profile): Qwen4 thinks at "high" unless told not to ---
+
+QWEN4 = "qwen4:35b-a3b"
+
+
+def test_generate_switches_qwen4_thinking_off_and_sends_its_options(monkeypatch):
+    mock = _make_mock(monkeypatch)
+    mock.generate.return_value = {"response": "ok"}
+    ollama_client.generate("s", "p", temperature=0.1, model_id=QWEN4)
+    kwargs = mock.generate.call_args.kwargs
+    assert kwargs["think"] is False
+    assert kwargs["options"]["draft_num_predict"] == 0
+    assert kwargs["options"]["temperature"] == 0.1
+
+
+def test_the_half_context_retry_keeps_qwen4_thinking_off(monkeypatch):
+    mock = _make_mock(monkeypatch)
+    monkeypatch.setattr(ollama_client.time, "sleep", lambda _s: None)
+    mock.generate.side_effect = [Exception("status code: 500"), {"response": "ok"}]
+    ollama_client.generate("s", "p", model_id=QWEN4)
+    kwargs = mock.generate.call_args.kwargs
+    assert kwargs["think"] is False
+    assert kwargs["options"]["num_ctx"] == ollama_client.NUM_CTX // 2
+
+
+def test_generate_stream_switches_qwen4_thinking_off(monkeypatch):
+    mock = _make_mock(monkeypatch)
+    mock.generate.return_value = iter([{"response": "ok"}])
+    ollama_client.generate_stream("s", "p", lambda _: None, model_id=QWEN4)
+    kwargs = mock.generate.call_args.kwargs
+    assert kwargs["think"] is False
+    assert kwargs["options"]["top_k"] == 20
+
+
+def test_chat_switches_qwen4_thinking_off(monkeypatch):
+    mock = _make_mock(monkeypatch)
+    monkeypatch.setattr(ollama_client, "MODEL", QWEN4)
+    mock.chat.return_value = {"message": {"content": "ok"}}
+    ollama_client.chat([{"role": "user", "content": "hi"}])
+    assert mock.chat.call_args.kwargs["think"] is False
+
+
+def test_llm_think_reaches_the_request(monkeypatch):
+    mock = _make_mock(monkeypatch)
+    monkeypatch.setenv("LLM_THINK", "low")
+    mock.generate.return_value = {"response": "ok"}
+    ollama_client.generate("s", "p", model_id=QWEN4)
+    assert mock.generate.call_args.kwargs["think"] == "low"

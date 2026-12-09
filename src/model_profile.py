@@ -1,0 +1,123 @@
+"""Per-model-family request settings: thinking, sampling, context window, VRAM.
+
+Every Ollama request the app makes (``ollama_client``, Deep chat, Quick research) takes
+its ``think`` field and its options from here, so switching ``OLLAMA_MODEL`` to another
+family changes every path the same way. A family with no profile gets ``DEFAULT``, which
+reproduces what the app sent before profiles existed (no ``think`` field, no extra
+options), so gemma4:e4b behaves exactly as it did.
+
+Why Qwen4 needs a profile (measured on 2x RTX 4090, Ollama 0.40.21, see docs/gpu.md):
+
+- It **thinks at "high" when ``think`` is omitted**, and the hidden reasoning burns time
+  and context on every ingest, selection and agent call. ``think`` must be sent as
+  ``False`` explicitly; ``None`` is not "off" for this model.
+- Qwen's model card gives non-thinking sampling ``top_p=0.8, top_k=20`` (and a
+  ``presence_penalty`` that is left out here: it penalises repeated tokens, and the app
+  depends on verbatim quotes and numbers).
+- Ollama's default MTP draft depth (4) decoded at 108 tok/s against 163 tok/s without it,
+  so ``draft_num_predict=0``. It is a load-time option: every caller must send the same
+  value, or Ollama reloads the model when switching between them.
+- Its KV cache is small (10 of 40 layers use attention): 64K tokens fit beside the
+  weights on one 24 GiB card, at about 21 GiB resident. The 36 GB blob size overstates
+  that, because the n-gram embedding table stays in host RAM.
+
+Pure: reads environment variables only.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from typing import Any
+
+Think = bool | str  # False/True or an effort level the ollama SDK accepts
+
+_LEVELS = ("low", "medium", "high")
+_OFF = ("off", "false", "0", "no", "none")
+_ON = ("on", "true", "1", "yes")
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str
+    think: Think | None  # None = send no think field (the model's own default)
+    options: dict[str, Any] = field(default_factory=lambda: {})  # added to every request
+    chat_sampling: dict[str, float] = field(default_factory=lambda: {})  # Deep chat's sampling
+    num_ctx: int = 32768  # the context window when INGEST_NUM_CTX is unset
+    vram_gib: float | None = None  # resident VRAM, when the store's blob size misleads
+
+
+DEFAULT = Profile(
+    name="default",
+    think=None,
+    # Google's sampling for Gemma 4, for every use case (Ollama and Unsloth agree).
+    chat_sampling={"temperature": 1.0, "top_p": 0.95, "top_k": 64},
+)
+
+QWEN4 = Profile(
+    name="qwen4",
+    think=False,
+    options={"top_p": 0.8, "top_k": 20, "draft_num_predict": 0},
+    chat_sampling={"temperature": 0.7, "top_p": 0.8, "top_k": 20},
+    num_ctx=65536,
+    vram_gib=21.0,
+)
+
+_FAMILIES = (("qwen4", QWEN4),)
+
+
+def _family(model: str) -> str:
+    """`MobiusDevelopment/Qwen4-35B-A3B:q4` -> `qwen4-35b-a3b`: the repo-less, tag-less name."""
+    return model.split(":", 1)[0].rsplit("/", 1)[-1].lower()
+
+
+def profile(model: str) -> Profile:
+    name = _family(model)
+    for prefix, prof in _FAMILIES:
+        if name == prefix or name.startswith((f"{prefix}-", f"{prefix}.", f"{prefix}_")):
+            return prof
+    return DEFAULT
+
+
+def think(model: str) -> Think | None:
+    """The think field to send: `LLM_THINK` when it holds a usable value, else the profile's."""
+    raw = (os.getenv("LLM_THINK") or "").strip().lower()
+    if raw in _LEVELS:
+        return raw
+    if raw in _OFF:
+        return False
+    if raw in _ON:
+        return True
+    return profile(model).think
+
+
+def thinks(model: str) -> bool:
+    """Whether requests to `model` ask for reasoning tokens (they count against num_ctx)."""
+    return think(model) not in (None, False)
+
+
+def request(model: str, temperature: float, num_ctx: int, **sampling: float) -> dict[str, Any]:
+    """Keyword arguments for an ollama SDK generate/chat call: options and, if set, think."""
+    options = {**profile(model).options, **sampling, "temperature": temperature, "num_ctx": num_ctx}
+    kwargs: dict[str, Any] = {"options": options}
+    level = think(model)
+    if level is not None:
+        kwargs["think"] = level
+    return kwargs
+
+
+def context_window(model: str) -> int:
+    """`INGEST_NUM_CTX` when it is a positive integer, else the family's window."""
+    try:
+        value = int(os.getenv("INGEST_NUM_CTX") or "0")
+    except ValueError:
+        value = 0
+    return value if value > 0 else profile(model).num_ctx
+
+
+def vram_gib(model: str) -> float | None:
+    return profile(model).vram_gib
+
+
+def chat_sampling(model: str) -> dict[str, float]:
+    return dict(profile(model).chat_sampling)

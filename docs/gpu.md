@@ -65,7 +65,7 @@ app start
    └─ ollama_client.host() ─┬─ configured OLLAMA_HOST is remote?  → use it unchanged
                             ├─ OLLAMA_PIN_GPU=off?                → use it unchanged
                             ├─ :11435 serving, card known?        → adopt it
-                            ├─ models too big for one card?       → use it unchanged
+                            ├─ largest model too big for one card? → use it unchanged
                             ├─ :11435 already serving?            → adopt it
                             └─ spawn `ollama serve` on :11435 ──┬─ up   → use it
                                                                 └─ down → use :11434
@@ -78,7 +78,7 @@ or `Ollama · shared daemon` with the reason on hover).
 
 **What the child gets:** `CUDA_VISIBLE_DEVICES` + `CUDA_DEVICE_ORDER` from
 `cuda_env()`, `OLLAMA_VULKAN=0`, `OLLAMA_NUM_PARALLEL=1`,
-`OLLAMA_CONTEXT_LENGTH=$INGEST_NUM_CTX` (the window for callers that send no `num_ctx`,
+`OLLAMA_CONTEXT_LENGTH` = `ollama_client.NUM_CTX` (the window for callers that send no `num_ctx`,
 such as the vendored Deep Research graph), `OLLAMA_HOST=127.0.0.1:<port>`, and
 `OLLAMA_MODELS` from `find_models_dir()`. An adopted daemon keeps the environment it was
 started with, so a new variable takes effect only after `ollama_server.stop()` or a box reboot.
@@ -90,10 +90,23 @@ picking by existence starts a daemon that can see no models at all.
 
 **The size estimate** (`required_gib`) sums the *distinct* models every role is
 configured with — Ollama holds several resident at once, one per role, each until
-its `keep_alive` expires, so the sum and not the max has to fit. Sizes come from
-the already-running daemon's `/api/tags`; a model never pulled contributes 0, and
+its `keep_alive` expires, so the sum is what fits comfortably. Sizes come from
+the already-running daemon's `/api/tags`, or from the family's measured VRAM where
+the blob misleads (`model_profile.vram_gib`: Qwen4's 36 GB blob is ~21 GiB on the
+card, its n-gram table stays in host RAM); a model never pulled contributes 0, and
 an unreachable daemon leaves only the compute overhead. Both under-estimate, which
 is the right bias: if no daemon answers, ours is the app's only LLM.
+
+**Second chance: the largest model** (`largest_gib`). When the sum does not fit but
+the biggest model alone does, `plan()` still pins: the smaller models share the card
+or spill to host RAM, and Ollama evicts idle ones when it needs room (the upload path
+already unloads the LLM before OCR). Measured with Qwen4 pinned: bge-m3 ran from host
+RAM and embedded a query in 0.04 s, without evicting Qwen4. Splitting every token of
+the main model across cards on the shared daemon would cost more.
+
+**Health probe.** "Is the daemon up" asks `/api/version`, not `/api/tags`: Ollama
+0.40.21 needs ~1.4 s to list a store holding Qwen4, past the probe's 1 s timeout, so a
+started daemon never looked up and every app start fell back to the shared daemon.
 
 **Lifecycle.** Started lazily on the first `host()` call, stopped via `atexit`,
 so Streamlit's SIGTERM shutdown reaps it. A daemon already listening on the

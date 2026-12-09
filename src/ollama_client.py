@@ -8,6 +8,7 @@ from typing import Any, Protocol, cast
 
 from dotenv import load_dotenv
 
+import model_profile
 import ollama_server
 
 load_dotenv()
@@ -28,7 +29,9 @@ FAST_MODEL = os.getenv("FAST_MODEL") or MODEL
 # is ample while keeping the graph small enough to stay on one GPU.
 # Note the cap is per request slot: the server allocates num_ctx * OLLAMA_NUM_PARALLEL,
 # so a parallel setting > 1 silently re-inflates the graph this cap exists to shrink.
-NUM_CTX = int(os.getenv("INGEST_NUM_CTX", "32768"))
+# INGEST_NUM_CTX wins; unset, the main model's family decides (32K, Qwen4 64K: its KV
+# cache is small enough, see model_profile).
+NUM_CTX = model_profile.context_window(MODEL)
 
 # A crashed llama-server (not a bad request) — the ggml scheduler assert above is the
 # usual cause. Ollama restarts the worker, so one retry at half the context can succeed.
@@ -53,9 +56,7 @@ class _Api(Protocol):
     def ps(self) -> Any: ...
     def embed(self, *, model: str, input: list[str]) -> Any: ...
     def generate(self, *, model: str, prompt: str, **kwargs: Any) -> Any: ...
-    def chat(
-        self, *, model: str, messages: Sequence[Mapping[str, Any]], options: Mapping[str, Any]
-    ) -> Any: ...
+    def chat(self, *, model: str, messages: Sequence[Mapping[str, Any]], **kwargs: Any) -> Any: ...
     def list(self) -> Any: ...  # last: the name would shadow `list` in the annotations above
 
 
@@ -93,7 +94,7 @@ def _generate_once(model: str, system: str, prompt: str, temperature: float, num
         model=model,
         system=system,
         prompt=prompt,
-        options={"temperature": temperature, "num_ctx": num_ctx},
+        **model_profile.request(model, temperature, num_ctx),
     )
     return resp["response"]
 
@@ -130,7 +131,7 @@ def generate_stream(
             system=system,
             prompt=prompt,
             stream=True,
-            options={"temperature": temperature, "num_ctx": NUM_CTX},
+            **model_profile.request(model, temperature, NUM_CTX),
         ):
             parts.append(chunk["response"])
             on_token(parts[-1])
@@ -146,7 +147,7 @@ def chat(messages: list[dict[str, Any]], temperature: float = 0.7) -> str:
         resp = _client().chat(
             model=MODEL,
             messages=messages,
-            options={"temperature": temperature, "num_ctx": NUM_CTX},
+            **model_profile.request(MODEL, temperature, NUM_CTX),
         )
         return resp["message"]["content"]
     except Exception as exc:

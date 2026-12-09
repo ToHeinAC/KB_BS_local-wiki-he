@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter
-from collections.abc import Generator, Hashable, Iterator
+from collections.abc import Generator, Hashable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -50,6 +50,7 @@ from langgraph.prebuilt.tool_node import ToolInvocationError
 import db_context
 import evidence
 import lang
+import model_profile
 import ollama_client
 import retrieval
 import run_memory
@@ -108,7 +109,16 @@ CARRY_MAX = 4
 # the tool schemas and the answer; 3 characters per token is conservative for German text.
 _ANSWER_RESERVE_TOKENS = 8192
 _CHARS_PER_TOKEN = 3
-WINDOW_CHARS = (ollama_client.NUM_CTX - _ANSWER_RESERVE_TOKENS) * _CHARS_PER_TOKEN
+
+
+def window_chars(num_ctx: int, thinking: bool) -> int:
+    """History budget per turn. Reasoning tokens (LLM_THINK) share the window with the
+    answer, so a thinking model keeps twice the reserve."""
+    reserve = _ANSWER_RESERVE_TOKENS * (2 if thinking else 1)
+    return (num_ctx - reserve) * _CHARS_PER_TOKEN
+
+
+WINDOW_CHARS = window_chars(ollama_client.NUM_CTX, model_profile.thinks(ollama_client.QUERY_MODEL))
 _TRIM_HEAD = 400  # what a trimmed tool result keeps: its header names file and section
 # A trim cuts the history down to this share of the budget, so the following turns resend
 # the same prefix and Ollama's prompt cache holds until the next trim.
@@ -255,19 +265,37 @@ def _after_gate(state: MessagesState) -> str:
     return "agent" if isinstance(state["messages"][-1], HumanMessage) else END
 
 
-def _build_llm() -> Runnable[LanguageModelInput, BaseMessage]:
+def query_llm(
+    tools: Sequence[Any], timeout: float, temperature: float, **sampling: float
+) -> Runnable[LanguageModelInput, BaseMessage]:
+    """ChatOllama on QUERY_MODEL with the app-wide window and the family's think field and
+    options (model_profile), the same as ollama_client sends. The full options dict goes
+    along as a bound kwarg: ChatOllama has no field for runtime options such as
+    draft_num_predict, and a bound `options` replaces the dict it builds from its fields."""
+    model = ollama_client.QUERY_MODEL
+    req = model_profile.request(model, temperature, ollama_client.NUM_CTX, **sampling)
+    top_k = sampling.get("top_k")
     return ChatOllama(
-        model=ollama_client.QUERY_MODEL,
+        model=model,
         base_url=ollama_client.host(),
-        # Google's sampling for Gemma 4, for every use case (Ollama and Unsloth agree).
-        temperature=1.0,
-        top_p=0.95,
-        top_k=64,
-        # No thinking (`reasoning` unset), even for a model that can: on the KI bench it cited
-        # unread sections and far overran the time budget (bench/results/deep_chat_2026-10-22.md).
+        temperature=temperature,
+        top_p=sampling.get("top_p"),
+        top_k=None if top_k is None else int(top_k),
+        reasoning=req.get("think"),
         num_ctx=ollama_client.NUM_CTX,  # the app-wide window: no truncation, no model reload
-        client_kwargs={"timeout": LLM_TIMEOUT},  # ChatOllama drops a bare timeout=
-    ).bind_tools(tool_module.with_ontology(tool_module.CHAT_TOOLS))  # pyright: ignore[reportUnknownMemberType]  # bare Callable
+        client_kwargs={"timeout": timeout},  # ChatOllama drops a bare timeout=
+    ).bind_tools(tools, options=req["options"])  # pyright: ignore[reportUnknownMemberType]  # bare Callable
+
+
+def _build_llm() -> Runnable[LanguageModelInput, BaseMessage]:
+    # The family's sampling (Gemma 4: Google's 1.0/0.95/64; Qwen4: its non-thinking set).
+    # No thinking unless LLM_THINK asks: on the KI bench gemma cited unread sections and far
+    # overran the time budget with it (bench/results/deep_chat_2026-10-22.md).
+    sampling = model_profile.chat_sampling(ollama_client.QUERY_MODEL)
+    temperature = sampling.pop("temperature")
+    return query_llm(
+        tool_module.with_ontology(tool_module.CHAT_TOOLS), LLM_TIMEOUT, temperature, **sampling
+    )
 
 
 def _new_nudge(msgs: list[AnyMessage], nudge: str, bonus: int) -> list[AnyMessage]:

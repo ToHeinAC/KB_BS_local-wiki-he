@@ -149,3 +149,18 @@ def test_cuda_env_always_pins_the_ordering_too():
     """CUDA_VISIBLE_DEVICES without PCI_BUS_ID can select a different card."""
     env = gpu_placement.cuda_env(1)
     assert env == {"CUDA_VISIBLE_DEVICES": "1", "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
+
+
+def test_pins_when_only_the_largest_model_fits(monkeypatch):
+    # Qwen4 (~21 GiB) + embedder + OCR model do not fit one 24 GiB card together, but the
+    # big model does: the small ones spill to host RAM or are evicted between uses, which
+    # beats splitting every token of the main model across cards on the shared daemon.
+    _fake_gpus(monkeypatch, _cards(12.0, 23.9))
+    placement = gpu_placement.plan(30.0, largest_gib=22.0)
+    assert placement.index == 1
+    assert "largest" in placement.reason
+
+
+def test_stays_split_when_even_the_largest_model_does_not_fit(monkeypatch):
+    _fake_gpus(monkeypatch, _cards(12.0, 14.0))
+    assert gpu_placement.plan(30.0, largest_gib=20.0).index is None

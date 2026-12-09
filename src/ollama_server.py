@@ -44,6 +44,7 @@ from urllib.parse import urlsplit
 from dotenv import load_dotenv
 
 import gpu_placement
+import model_profile
 
 load_dotenv()
 
@@ -144,16 +145,10 @@ def _get_json(url: str, timeout: float = 3.0) -> dict[str, Any] | None:
         return None
 
 
-def required_gib(source_host: str) -> float:
-    """VRAM the configured models need if they are resident together.
-
-    Ollama holds several models at once (one per role, each until its keep_alive
-    expires), so the sum — not the max — is what has to fit. Sizes come from the
-    already-running daemon's /api/tags; a model that has never been pulled
-    contributes 0, and an unreachable daemon yields just the overhead. Both
-    under-estimate, which is the right bias here: if no daemon answers, ours is
-    the app's only LLM and pinning it beats not having one.
-    """
+def _model_sizes(source_host: str) -> list[float]:
+    """GiB per configured model: the store's blob size from the running daemon's
+    /api/tags, or the family's measured VRAM where the blob misleads (model_profile).
+    A model that has never been pulled contributes 0, an unreachable daemon nothing."""
     tags = _get_json(f"{source_host}/api/tags") or {}
     sizes: dict[str, float] = {}
     models: list[dict[str, Any]] = tags.get("models", []) or []
@@ -163,7 +158,24 @@ def required_gib(source_host: str) -> float:
             continue
         sizes[name] = size / gpu_placement.GIB
         sizes.setdefault(name.removesuffix(":latest"), size / gpu_placement.GIB)
-    return sum(sizes.get(n, 0.0) for n in configured_models()) + gpu_placement.COMPUTE_OVERHEAD_GIB
+    found = [(n, sizes[n]) for n in configured_models() if n in sizes]
+    return [model_profile.vram_gib(n) or size for n, size in found]
+
+
+def required_gib(source_host: str) -> float:
+    """VRAM the configured models need if they are resident together.
+
+    Ollama holds several models at once (one per role, each until its keep_alive
+    expires), so the sum — not the max — is what has to fit. Missing sizes
+    under-estimate, which is the right bias here: if no daemon answers, ours is
+    the app's only LLM and pinning it beats not having one.
+    """
+    return sum(_model_sizes(source_host)) + gpu_placement.COMPUTE_OVERHEAD_GIB
+
+
+def largest_gib(source_host: str) -> float:
+    """VRAM of the biggest configured model alone: `gpu_placement.plan`'s second chance."""
+    return max(_model_sizes(source_host), default=0.0) + gpu_placement.COMPUTE_OVERHEAD_GIB
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +183,9 @@ def required_gib(source_host: str) -> float:
 
 
 def _serving(base: str) -> bool:
-    return _get_json(f"{base}/api/tags", timeout=1.0) is not None
+    # /api/version, not /api/tags: Ollama 0.40.21 takes ~1.4 s to list a store holding
+    # qwen4, past this timeout, so a started daemon never looked up and the app fell back.
+    return _get_json(f"{base}/api/version", timeout=1.0) is not None
 
 
 def _spawn(port: int, gpu_index: int) -> subprocess.Popen[bytes] | None:
@@ -190,7 +204,9 @@ def _spawn(port: int, gpu_index: int) -> subprocess.Popen[bytes] | None:
         # The app-wide window (ollama_client.NUM_CTX) for callers that send no num_ctx —
         # the vendored Deep Research graph's ChatOllama — instead of Ollama's 4K default;
         # a matching window also spares the model a reload between Deep and other calls.
-        "OLLAMA_CONTEXT_LENGTH": os.getenv("INGEST_NUM_CTX", "32768"),
+        "OLLAMA_CONTEXT_LENGTH": str(
+            model_profile.context_window(os.getenv("OLLAMA_MODEL") or _MODEL_ENV["OLLAMA_MODEL"])
+        ),
     }
     models_dir = find_models_dir()
     if models_dir:
@@ -299,7 +315,7 @@ def _resolve() -> dict[str, Any]:
     if adopted is not None:
         return _adopted(base, port, adopted)
 
-    placement = gpu_placement.plan(required_gib(fallback), mode)
+    placement = gpu_placement.plan(required_gib(fallback), mode, largest_gib=largest_gib(fallback))
     if placement.index is None:  # not pinned
         return unpinned(placement.reason)
     if serving:
