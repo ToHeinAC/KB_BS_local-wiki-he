@@ -55,7 +55,7 @@ Full responsibilities per module: [docs/architecture.md](docs/architecture.md) �
 | `wiki_engine.py` | The only wiki writer: three-stage ingest, merge, query, lint, delete, link graph |
 | `dedup.py`, `file_processor.py`, `md_convert.py`, `metadata_extract.py`, `template_loader.py`, `note.py` | Upload path: hash dedup, text extraction, PDF/DOCX/image → Markdown, effective date; typed notes cleaned up for ingest (verbatim text kept) |
 | `chunker.py`, `lex_index.py`, `gloss.py`, `embed_index.py`, `retrieval.py`, `rerank.py`, `calibrate.py`, `qa_gen.py` | Retrieval layer ([docs/retrieval.md](docs/retrieval.md)) |
-| `ollama_client.py`, `ollama_server.py`, `gpu_placement.py`, `model_profile.py` | Model access, single-GPU pinning ([docs/gpu.md](docs/gpu.md)), per-family request settings such as Qwen4's ([docs/models.md](docs/models.md)) |
+| `ollama_client.py`, `ollama_server.py`, `gpu_placement.py`, `model_profile.py` | Model access, single-GPU pinning ([docs/gpu.md](docs/gpu.md)), per-family request settings such as Qwen4's and Inkling 2's ([docs/models.md](docs/models.md)) |
 | `agent.py`, `chat_agent.py`, `tools.py`, `run_memory.py`, `refs.py`, `evidence.py`, `definitions.py`, `quantity.py`, `threshold.py` | LangGraph agents (Quick research, Deep chat), their tools, loop guard, the reference resolver of `raw_read` footers, Deep chat's evidence ledger and the defined-terms register behind the levels read in code ([docs/retrieval.md](docs/retrieval.md) §Levels read in code); figures with units and their comparison with quoted limits in code (§Figures compared in code) |
 | `deep_research_agent.py`, `vendor/` | Web-only Deep research over vendored `open_deep_research` ([docs/deep_research.md](docs/deep_research.md)) |
 | `okf.py`, `lang.py`, `page_lang.py`, `graph_export.py` | OKF stamping, language pinning, graph analytics |
@@ -95,7 +95,7 @@ Tracked in [docs/openissues.md](docs/openissues.md).
 | Domain and rationale | [docs/domain.md](docs/domain.md) |
 | Tech stack and environment | [docs/tech.md](docs/tech.md) |
 | GPU placement | [docs/gpu.md](docs/gpu.md) |
-| Model families (gemma4, Qwen4), thinking, context window | [docs/models.md](docs/models.md) |
+| Model families (gemma4, Qwen4, Inkling 2), thinking, context window | [docs/models.md](docs/models.md) |
 | UI design, pages and Streamlit chrome facts | [docs/ui.md](docs/ui.md) |
 | Wiki, SCHEMA and storage | [docs/wiki.md](docs/wiki.md) |
 | Open Knowledge Format (OKF v0.1) | [docs/okf.md](docs/okf.md) |

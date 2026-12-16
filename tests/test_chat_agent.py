@@ -970,6 +970,18 @@ def test_build_llm_for_qwen4_switches_thinking_off_and_samples_as_qwen_recommend
     assert opts["temperature"] == 0.7
 
 
+def test_build_llm_for_inkling2_thinks_low_and_leaves_top_p_and_top_k_to_ollama(monkeypatch):
+    monkeypatch.setattr(chat_agent.ollama_client, "host", lambda: "http://127.0.0.1:11434")
+    monkeypatch.setattr(chat_agent.ollama_client, "QUERY_MODEL", "inkling-2-mini:26b-a5b")
+    llm: Any = chat_agent._build_llm()
+    assert llm.bound.reasoning == "low"
+    assert llm.kwargs["options"] == {
+        "draft_num_predict": 0,
+        "temperature": 1.0,
+        "num_ctx": chat_agent.ollama_client.NUM_CTX,
+    }
+
+
 def test_thinking_reserves_more_of_the_window_for_the_answer():
     assert chat_agent.window_chars(32768, thinking=False) == (32768 - 8192) * 3
     assert chat_agent.window_chars(65536, thinking=True) == (65536 - 16384) * 3

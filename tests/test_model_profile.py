@@ -128,3 +128,34 @@ def test_deep_chat_sampling_per_family():
         "top_k": 64,
     }
     assert model_profile.chat_sampling(QWEN4) == {"temperature": 0.7, "top_p": 0.8, "top_k": 20}
+
+
+# --- Inkling 2: reasoning cannot be switched off, only hidden ---
+
+INKLING2 = "inkling-2-mini:26b-a5b"
+
+
+@pytest.mark.parametrize("tag", [INKLING2, "hf.co/ggml-org/Inkling-2-Mini-GGUF:q4"])
+def test_inkling2_tags_get_the_inkling2_profile(tag):
+    assert model_profile.profile(tag).name == "inkling-2"
+
+
+def test_inkling2_thinks_low_without_a_draft_and_with_only_the_card_temperature():
+    assert model_profile.request(INKLING2, 0.2, 65536) == {
+        "think": "low",
+        "options": {"draft_num_predict": 0, "temperature": 0.2, "num_ctx": 65536},
+    }
+    assert model_profile.chat_sampling(INKLING2) == {"temperature": 1.0}
+
+
+def test_inkling2_window_and_vram_are_the_measured_ones():
+    assert model_profile.context_window(INKLING2) == 65536
+    assert model_profile.vram_gib(INKLING2) == pytest.approx(20.0)
+
+
+@pytest.mark.parametrize("raw", ["", "off", "low"])
+def test_inkling2_reserves_window_for_reasoning_even_when_it_is_off(monkeypatch, raw):
+    # think=False only hides the reasoning: its tokens are still generated and still count.
+    monkeypatch.setenv("LLM_THINK", raw)
+    assert model_profile.thinks(INKLING2)
+    assert model_profile.think(INKLING2) == (False if raw == "off" else "low")

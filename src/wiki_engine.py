@@ -1192,13 +1192,17 @@ def _synthesize_pages(system: str, prompt: str) -> tuple[str, list[dict[str, str
     return response, pages
 
 
+# The page names of an `UPDATE:` line; models add notes such as "(neu)" or "none (...)".
+_MD_NAME_RE = re.compile(r"[\w.-]+\.md\b")
+
+
 def _note_markers(ctx: dict[str, Any], response: str) -> None:
     """Record the `UPDATE:` / `CONTRADICTION:` marker lines of an ingest response."""
     for line in response.splitlines():
         if line.startswith("UPDATE:"):
-            fname = line.split(":", 1)[1].strip()
-            if fname and fname not in ctx["updated"] and fname not in ctx["created"]:
-                ctx["updated"].append(fname)
+            for fname in _MD_NAME_RE.findall(line):
+                if fname not in ctx["updated"] and fname not in ctx["created"]:
+                    ctx["updated"].append(fname)
         elif line.startswith("CONTRADICTION:"):
             desc = line.split(":", 1)[1].strip()
             if not _NO_CONTRADICTION_RE.match(desc):

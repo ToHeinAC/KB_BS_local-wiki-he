@@ -1125,3 +1125,22 @@ def test_stats_excludes_manifest_from_raw_count(wiki_dir):
     (raw / "file.txt").write_bytes(b"x")
     s = wiki_engine.stats()
     assert s["raw_files"] == 1
+
+
+def test_update_markers_are_read_as_filenames_only():
+    # Inkling 2 decorates the line: "a.md (neu), b.md (neu)" or "none (no existing page)".
+    ctx = {"created": ["neu.md"], "updated": ["alt.md"], "contradictions": []}
+    response = (
+        "UPDATE: prüfung-a.md (neu), neu.md (neu)\nUPDATE: none (no existing page)\nUPDATE: alt.md"
+    )
+    wiki_engine._note_markers(ctx, response)
+    assert ctx["updated"] == ["alt.md", "prüfung-a.md"]
+
+
+def test_the_answer_prompt_separates_the_question_from_the_material():
+    # An excerpt may end in bare headings; a question right after them was read as part of
+    # the material (Inkling 2: "No specific question was asked").
+    prompt = wiki_engine.ANSWER_PROMPT.format(
+        pages_text="## Last heading", question="Q?", language_directive="DE"
+    )
+    assert "## Last heading\n\n--- END OF MATERIAL ---\n\nQuestion: Q?" in prompt

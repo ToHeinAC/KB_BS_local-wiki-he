@@ -438,6 +438,8 @@ Take figures and exact wording from the original excerpts when they contain them
 Wiki pages:
 {pages_text}
 
+--- END OF MATERIAL ---
+
 Question: {question}
 
 {language_directive}"""

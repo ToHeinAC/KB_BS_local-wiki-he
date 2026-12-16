@@ -12,6 +12,8 @@ prefix (`qwen4:35b-a3b`, `hf.co/Qwen/Qwen4-35B-A3B` → `qwen4`).
 | `default` (gemma4:e4b and any unknown tag) | not sent | none | 1.0 / 0.95 / 64 | 32768 | store blob size |
 | `qwen4` | `false` | `top_p 0.8`, `top_k 20`, `draft_num_predict 0` | 0.7 / 0.8 / 20 | 65536 | 21 GiB |
 
+| `inkling-2` | `low` | `draft_num_predict 0` | 1.0 / Ollama's / Ollama's | 65536 | 20 GiB |
+
 The caller's temperature always wins (selection and lint calls use 0.0–0.3).
 `INGEST_NUM_CTX` and `LLM_THINK` override the profile.
 
@@ -25,6 +27,42 @@ INGEST_NUM_CTX=          # empty: the profile's 65536; or set a number
 
 Needs Ollama ≥ 0.40.21 (the manifest requires it). An adopted pinned daemon keeps
 the `OLLAMA_CONTEXT_LENGTH` it was started with, so restart the app after the switch.
+
+## Switching to Inkling-2-Mini
+
+```
+OLLAMA_MODEL=inkling-2-mini:26b-a5b
+INGEST_NUM_CTX=          # empty: the profile's 65536
+# LLM_THINK=             # empty: low
+```
+
+Needs Ollama ≥ 0.40.18. Restart the app after the switch, as for Qwen4.
+
+## Why Inkling 2 has these settings
+
+Measured on the same box and Ollama version (IQ4_NL tag), December 2026; the local-llm-testing
+bench (low effort, shipped draft, 32K) gave 159–180 tok/s on maths and code, on one card:
+
+- **Thinking.** The model card says minimum effort "does not fully disable reasoning". Ollama's
+  default is `high`, and `think: false` only *hides* the reasoning. Mean tokens on a question
+  over a 22K-character document: 952 at `false`, 718 at `low`, 1318 at `high`, 1496 with the
+  field omitted. So the profile sends `low`, and `always_reasons` keeps Deep chat's doubled
+  answer reserve even with `LLM_THINK=off`.
+- **Sampling.** The card and Ollama name only `temperature 1.0`; nothing is made up for the rest.
+- **Draft.** The shipped DFlash draft (`draft_num_predict 4`) depends on the text: 205–214 tok/s
+  on verbatim quoting against 107 without it, but 76–79 against 112 on free German prose, and
+  108–119 against 106–107 on German answers from a document (depth 2: 118–121). It takes about
+  1.7 GiB, which with 64K leaves too little of a 24 GiB card for the pinning check. So it is off.
+- **Window and VRAM.** 64K without the draft takes about 19.7 GiB. 128K fits only without it
+  (21.8 GiB); with the draft it fails to load.
+
+Fast chat: Inkling took a question that followed an excerpt's bare headings for part of the
+material (4 of 4 runs of one question, at `low`, `medium` and `off`). The `END OF MATERIAL` line
+in `ANSWER_PROMPT` fixed it (0 of 16 over four questions).
+
+Tool calls: 8 of 8 search-then-answer rounds were correct at `low`. Source: the
+[model card](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (Apache-2.0) and the
+[Ollama page](https://ollama.com/library/inkling-2-mini:26b-a5b).
 
 ## Why Qwen4 has these settings
 
@@ -73,7 +111,7 @@ and the [Ollama library page](https://ollama.com/library/qwen4:35b-a3b).
 ## Limits
 
 - The vendored Deep Research graph (`init_chat_model`) cannot be given a `think` field
-  or options, so Qwen4 thinks at `high` there and uses the shipped draft depth. Its
+  or options, so Qwen4 thinks at `high` there and uses the shipped draft depth (Inkling 2 likewise; not tested there). Its
   structured output still parses (live check: 10 s for a query plan). Switching between
   Deep Research and other paths reloads the model once.
 - `ollama_client.ocr()` sends no profile; keep `OCR_MODEL` on a dedicated OCR model.

@@ -21,6 +21,15 @@ Why Qwen4 needs a profile (measured on 2x RTX 4090, Ollama 0.40.21, see docs/gpu
   weights on one 24 GiB card, at about 21 GiB resident. The 36 GB blob size overstates
   that, because the n-gram embedding table stays in host RAM.
 
+Why Inkling 2 needs one (same box, see docs/models.md):
+
+- It **cannot stop reasoning**: ``think=False`` only hides the reasoning, whose tokens are
+  still generated. "low" reasoned less than ``False`` did, so "low" is sent, and
+  ``always_reasons`` keeps the window reserve for it even when ``LLM_THINK=off``.
+- Its DFlash draft doubles verbatim quoting but slows German prose by a third, and takes
+  1.7 GiB that the 64K window needs on a 24 GiB card, so ``draft_num_predict=0``.
+- Its card names only ``temperature=1.0``; top_p/top_k stay with Ollama.
+
 Pure: reads environment variables only.
 """
 
@@ -45,6 +54,7 @@ class Profile:
     chat_sampling: dict[str, float] = field(default_factory=lambda: {})  # Deep chat's sampling
     num_ctx: int = 32768  # the context window when INGEST_NUM_CTX is unset
     vram_gib: float | None = None  # resident VRAM, when the store's blob size misleads
+    always_reasons: bool = False  # think=False hides the reasoning but does not stop it
 
 
 DEFAULT = Profile(
@@ -63,7 +73,17 @@ QWEN4 = Profile(
     vram_gib=21.0,
 )
 
-_FAMILIES = (("qwen4", QWEN4),)
+INKLING2 = Profile(
+    name="inkling-2",
+    think="low",
+    options={"draft_num_predict": 0},
+    chat_sampling={"temperature": 1.0},
+    num_ctx=65536,
+    vram_gib=20.0,
+    always_reasons=True,
+)
+
+_FAMILIES = (("qwen4", QWEN4), ("inkling-2", INKLING2))
 
 
 def _family(model: str) -> str:
@@ -92,8 +112,8 @@ def think(model: str) -> Think | None:
 
 
 def thinks(model: str) -> bool:
-    """Whether requests to `model` ask for reasoning tokens (they count against num_ctx)."""
-    return think(model) not in (None, False)
+    """Whether requests to `model` produce reasoning tokens (they count against num_ctx)."""
+    return profile(model).always_reasons or think(model) not in (None, False)
 
 
 def request(model: str, temperature: float, num_ctx: int, **sampling: float) -> dict[str, Any]:
