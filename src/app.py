@@ -168,7 +168,7 @@ def _legacy_graph_footer(graph: dict[str, Any]) -> None:
     """Legend, orphan list and the node inspector under the legacy graph."""
     st.caption(
         "**Legend:** blue dot = concept/entity, orange diamond = source document. "
-        "Solid grey = `related-to` (concept ↔ concept, incl. shared-source clique). "
+        "Solid grey = `related-to` (concept ↔ concept, incl. titles named in the text). "
         "Dashed orange → = `derived-from` (concept → source)."
     )
     orphans = wiki_engine.find_orphans()

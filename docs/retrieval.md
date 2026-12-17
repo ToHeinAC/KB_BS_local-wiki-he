@@ -133,18 +133,21 @@ Link traversal stays **inside** each DB — `related:` edges never cross databas
 
 How a query reaches connected material it never lexically matched. One deterministic primitive, `linked_pages(filenames, limit)`, returns 1-hop neighbours as `{filename, title, excerpt, via, kind}` and has two consumers: `_candidate_pages_for_query` (Fast chat — neighbours are appended to the BM25 candidate set, of which the top five in reranked order are answered from) and `tools._wiki_search_one` (both agents — neighbours are appended to search output as `[Wiki linked N]` entries, gated by `WIKI_LINK_EXPANSION`).
 
-Two edge types feed it:
+Three edge types feed it:
 
 | `kind` | Source | Why |
 |---|---|---|
 | `link` | `related:` frontmatter, **either direction** | The explicit cross-reference the ingest LLM wrote. |
+| `mention` | One page's text names the other's title (`src/mentions.py`), **either direction** | Evidence code can check; it does not depend on how freely the ingest model links. |
 | `shared-source` | A common entry in two pages' `sources:` | Pages distilled from the same original are topically adjacent even when neither cites the other. |
 
-**Traversal is undirected, and this is load-bearing.** `related:` is written at ingest, so a page can only cite pages that already existed: new pages point at old ones and old ones never gain back-links. In the real corpus ~88% of edges are one-way (Strahlenschutz: 102 distinct pairs, only 12 mutual), so following out-links alone makes exactly the central, oldest hub pages — the ones a query hits first — look like dead ends. `_backlink_map()` reverses `build_link_graph()` so in-links count too.
+**Traversal is undirected, and this is load-bearing.** `related:` is written at ingest, so a page can only cite pages that exist by the end of its own ingest: new pages point at old ones and old ones never gain back-links. In the real corpus ~88% of edges are one-way (Strahlenschutz: 102 distinct pairs, only 12 mutual), so following out-links alone makes exactly the central, oldest hub pages — the ones a query hits first — look like dead ends. `_backlink_map()` reverses `build_link_graph()` so in-links count too.
+
+**Mentions are computed on every read** from concept/entity titles and bodies (0.15 s for 246 pages) and never written to a page, so an existing DB gets them without a re-ingest. Matching is by whole words with German/English endings removed; the longest title wins. Not a mention: titles under 6 characters, the `## Citations` section and `[file.md]` marks, a title inside an authority's name ("Department for Trade, Fisheries and Animal Health"), and a title with a qualifier ("Expert (§ 4 FarmAct)") on a page that never names the qualifier.
 
 **Shared-source edges are clique-guarded.** A source backing many pages carries no topical signal (`StrlSchG.md` alone backs 25 pages, `BImSchG.md` 22), so `_shared_source_siblings()` skips any source feeding more than `_SHARED_SOURCE_MAX_CLIQUE` (8) pages rather than flooding results with "both mention the big law".
 
-Ranking is tiered: explicit `link` edges outrank `shared-source` ones, then neighbours reached from more seeds win, with insertion order breaking ties (stable sort). Measured effect on real databases (neighbours reachable, out-links-only → undirected + shared-source): Strahlenschutz 153 → 220, Investing 37 → 166, KI 77 → 298 (KI: every page now reaches at least one neighbour, up from 26 of 44).
+Ranking is tiered: explicit `link` edges outrank `mention` ones, which outrank `shared-source` ones, then neighbours reached from more seeds win, with insertion order breaking ties (stable sort). Measured effect on real databases (neighbours reachable, out-links-only → undirected + shared-source): Strahlenschutz 153 → 220, Investing 37 → 166, KI 77 → 298 (KI: every page now reaches at least one neighbour, up from 26 of 44).
 
 ### Reading originals in Deep chat (`raw_read` under run memory)
 

@@ -58,10 +58,12 @@ Cross-references are markdown links (`[Title](other-page.md)`) plus the
 `related:` frontmatter list — OKF treats both as relationships.
 
 `related:` is written by the ingest LLM, so it is **directional and sparse**: a
-page can only cite pages that already existed when it was written, and ~88% of
-real edges are one-way. Retrieval therefore never reads `related:` directly — it
+page can only cite pages that exist by the end of its own ingest, and ~88% of
+real edges are one-way. A link to a page the model writes later in the same ingest, or
+that code files under another name, is held and added once that page exists
+(`_hold_links`, `_resolve_links`); names that never become a page are dropped. Retrieval therefore never reads `related:` directly — it
 goes through `wiki_engine.linked_pages()`, which traverses the graph undirected
-(in-links + out-links) and adds implicit shared-source edges. See
+(in-links + out-links) and adds mentions in the text and implicit shared-source edges. See
 [retrieval.md](retrieval.md) §Link-aware retrieval.
 
 ## `index.md` and `log.md` formats (OKF; code-generated)

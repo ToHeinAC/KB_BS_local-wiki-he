@@ -6,7 +6,7 @@ Copy it to `.env` (gitignored, never committed) and adjust.
 | Var | Default | Purpose |
 |---|---|---|
 | `OLLAMA_MODEL` | `gemma4:e4b` | Main LLM. The model's family sets thinking, sampling, window and VRAM estimate for every request ([models.md](models.md)); `qwen4:35b-a3b` and `inkling-2-mini:26b-a5b` are supported. |
-| `LLM_THINK` | profile (off) | Reasoning for every role: `off`, `on`, `low`, `medium`, `high`. Empty or unusable = the family default (Qwen4: `false`; Inkling 2: `low`, where `off` only hides the reasoning; others: not sent). Reasoning tokens count against the window, so Deep chat then keeps twice the answer reserve. |
+| `LLM_THINK` | profile (off) | Reasoning for every role: `off`, `on`, `low`, `medium`, `high`. Empty or unusable = the family default (Qwen4: `false`; Inkling 2: `low`, where `off` only hides the reasoning; others: not sent, so the model's own default applies, which for gemma4:e4b is thinking on). Reasoning tokens count against the window, so Deep chat then keeps twice the answer reserve. |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama endpoint the app falls back to. A **remote** value is never hijacked by the pinned daemon. Callers must use `ollama_client.host()`, not this var. |
 | `OLLAMA_PIN_GPU` | `auto` | GPU placement for Ollama. `auto` starts an app-managed `ollama serve` pinned to the emptiest card that fits the configured models; a bare index forces that card; `off` uses `OLLAMA_HOST` as-is. Every failure falls back to `OLLAMA_HOST`. See [docs/gpu.md](gpu.md). |
 | `OLLAMA_PIN_PORT` | `11435` | Port for the pinned daemon. Deliberately not `11434` — the system daemon and the box's other apps keep that one. An already-serving port is adopted, not duplicated. |

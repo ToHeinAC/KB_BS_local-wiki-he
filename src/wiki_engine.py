@@ -26,6 +26,7 @@ import embed_index
 import file_processor
 import lang
 import lex_index
+import mentions
 import okf
 import ollama_client
 import ontology
@@ -903,6 +904,29 @@ def _build_candidate_index_block(filenames: list[str]) -> str:
     return "".join(parts) + "\n"
 
 
+def _hold_links(ctx: dict[str, Any], content: str, target: str) -> None:
+    """Remember the page's `related:` names that are no page yet: the model may link to a
+    page it writes later, or one that code files under another name (`_resolve_links`)."""
+    with contextlib.suppress(Exception):
+        names = [str(r).strip() for r in _meta_list(frontmatter.loads(content).metadata, "related")]
+        missing = [n for n in names if n not in ctx["existing_filenames"]]
+        ctx["open_links"].setdefault(target, []).extend(missing)
+
+
+def _resolve_links(ctx: dict[str, Any]) -> None:
+    """Add the held links whose page exists by now; names that never appear stay out."""
+    for page, names in ctx["open_links"].items():
+        found = {n: ctx["filed_as"].get(n) for n in names}
+        ctx["open_links"][page] = [n for n, target in found.items() if target is None]
+        new = [target for target in found.values() if target and target != page]
+        if not new:
+            continue
+        path = _wiki() / page
+        content = path.read_text()
+        related = _union_list(_meta_list(frontmatter.loads(content).metadata, "related"), new)
+        path.write_text(_set_meta(content, related=related))
+
+
 def _scrub_related(content: str, existing: set[str]) -> str:
     """Remove `related:` entries that don't exist as actual wiki pages."""
     try:
@@ -1102,6 +1126,9 @@ def ingest_begin(
         "updated": [],
         "contradictions": [],
         "existing_filenames": {p["filename"] for p in list_pages()},
+        # Links to pages not written yet (page → names), and where code filed each name.
+        "open_links": {},
+        "filed_as": {},
         # One stable source-summary slug for the WHOLE document (no per-Teil
         # explosion); plus the routing registry of every existing page.
         "summary_slug": _summary_slug(source_name),
@@ -1118,10 +1145,13 @@ def _write_piece_page(ctx: dict[str, Any], page: dict[str, Any]) -> None:
     # draw `derived-from` edges (source → page) without trusting the LLM
     # to have written it correctly.
     content = _ensure_source_in_frontmatter(content, ctx["source_name"])
+    written = content
     content = _scrub_related(content, ctx["existing_filenames"])
     content = _ensure_key_terms(content)
     content = _ensure_index_block(content)
     target = _resolve_target(content, page["filename"], ctx)
+    ctx["filed_as"][page["filename"]] = target
+    _hold_links(ctx, written, target)
     dest = _wiki() / target
     if dest.exists():
         # Deterministic, no-LLM merge: never drops a prior fact, dedupes lines,
@@ -1173,6 +1203,7 @@ def ingest_piece(ctx: dict[str, Any], piece_text: str, index: int = 0, total: in
     response, pages = _synthesize_pages(ctx["system"], prompt)
     for page in pages:
         _write_piece_page(ctx, page)
+    _resolve_links(ctx)
     _note_markers(ctx, response)
 
 
@@ -2792,6 +2823,17 @@ def _shared_source_siblings() -> dict[str, set[str]]:
     return out
 
 
+def _mention_links() -> dict[str, set[str]]:
+    """Concept/entity page → such pages its text names (`mentions.links`)."""
+    pages: dict[str, tuple[str, str]] = {}
+    for md in sorted(_wiki().glob("*.md")):
+        with contextlib.suppress(Exception):
+            post = frontmatter.load(str(md))
+            if str(post.metadata.get("type", "")).strip().lower() in ("concept", "entity"):
+                pages[md.name] = (str(post.metadata.get("title", md.stem)), post.content)
+    return mentions.links(pages)
+
+
 def linked_pages(filenames: list[str], limit: int = 5) -> list[dict[str, Any]]:
     """1-hop link expansion: neighbours of `filenames` in the wiki link graph.
 
@@ -2800,11 +2842,12 @@ def linked_pages(filenames: list[str], limit: int = 5) -> list[dict[str, Any]]:
     Traversal is UNDIRECTED: `related:` is LLM-written at ingest, so a page can
     only cite pages that already existed and ~88% of real edges are one-way. Both
     out-links (the seed's own `related:`) and in-links (pages citing the seed) are
-    followed, plus implicit shared-source edges (`_shared_source_siblings`).
+    followed, plus mentions (`_mention_links`, either direction) and implicit
+    shared-source edges (`_shared_source_siblings`).
 
     Returns up to `limit` page dicts `{filename, title, excerpt, via, kind}` that
     are NOT already in `filenames`. `kind` is `link` (explicit `related:`, either
-    direction) or `shared-source`; explicit links outrank shared-source siblings,
+    direction), `mention` or `shared-source`, and outrank each other in that order;
     then neighbours reached from more seeds rank first (insertion order breaks
     ties). `via` is the first seed that reached each one. Only existing wiki pages
     are returned (insights included, `insights/`-prefixed).
@@ -2815,15 +2858,12 @@ def linked_pages(filenames: list[str], limit: int = 5) -> list[dict[str, Any]]:
     titles = {
         p["filename"]: str(p.get("title", p["filename"])) for p in list_pages(include_insights=True)
     }
-    order, link_counts, shared_counts, via = _collect_neighbours(seeds, titles)
-    # Tier 1: any explicit link. Tier 2: shared-source only. Stable sort, so
+    order, counts, via = _collect_neighbours(seeds, titles)
+    kind = {r: next(k for k in _LINK_KINDS if r in counts[k]) for r in order}
+    # Best kind first, then the neighbours reached most often. Stable sort, so
     # equal-ranked neighbours keep insertion order.
     order.sort(
-        key=lambda r: (
-            0 if link_counts.get(r) else 1,
-            -link_counts.get(r, 0),
-            -shared_counts.get(r, 0),
-        )
+        key=lambda r: (_LINK_KINDS.index(kind[r]), *(-counts[k].get(r, 0) for k in _LINK_KINDS))
     )
     return [
         {
@@ -2831,42 +2871,43 @@ def linked_pages(filenames: list[str], limit: int = 5) -> list[dict[str, Any]]:
             "title": titles[r],
             "excerpt": " ".join(read_page_parsed(r).get("content", "").split())[:240],
             "via": via[r],
-            "kind": "link" if link_counts.get(r) else "shared-source",
+            "kind": kind[r],
         }
         for r in order[:limit]
     ]
 
 
+_LINK_KINDS = ("link", "mention", "shared-source")  # strongest first
+
+
 def _collect_neighbours(
     seeds: list[str], titles: dict[str, str]
-) -> tuple[list[str], dict[str, int], dict[str, int], dict[str, str]]:
-    """(first-seen order, link counts, shared-source counts, reaching seed) of every
-    existing non-seed page adjacent to ``seeds``."""
-    seed_set = set(seeds)
+) -> tuple[list[str], dict[str, dict[str, int]], dict[str, str]]:
+    """(first-seen order, counts per link kind, reaching seed) of every existing
+    non-seed page adjacent to ``seeds``."""
     backlinks = _backlink_map()
     siblings = _shared_source_siblings()
+    named = _mention_links()
     order: list[str] = []
-    link_counts: dict[str, int] = {}
-    shared_counts: dict[str, int] = {}
+    counts: dict[str, dict[str, int]] = {k: {} for k in _LINK_KINDS}
     via: dict[str, str] = {}
 
-    def _note(cand: str, seed: str, counts: dict[str, int]) -> None:
-        r = str(cand).strip()
-        if not r or r in seed_set or r not in titles:
-            return
-        if r not in via:
-            via[r] = seed
-            order.append(r)
-        counts[r] = counts.get(r, 0) + 1
+    def _note(kind: str, cands: Iterable[Any], seed: str) -> None:
+        for r in (str(c).strip() for c in cands):
+            if not r or r in seeds or r not in titles:
+                continue
+            if r not in via:
+                via[r] = seed
+                order.append(r)
+            counts[kind][r] = counts[kind].get(r, 0) + 1
 
     for seed in seeds:
-        for r in _meta_list(read_page_parsed(seed), "related"):
-            _note(r, seed, link_counts)
-        for r in sorted(backlinks.get(seed, set())):
-            _note(r, seed, link_counts)
-        for r in sorted(siblings.get(seed, set())):
-            _note(r, seed, shared_counts)
-    return order, link_counts, shared_counts, via
+        _note("link", _meta_list(read_page_parsed(seed), "related"), seed)
+        _note("link", sorted(backlinks.get(seed, set())), seed)
+        naming = {page for page, targets in named.items() if seed in targets}
+        _note("mention", sorted(named.get(seed, set()) | naming), seed)
+        _note("shared-source", sorted(siblings.get(seed, set())), seed)
+    return order, counts, via
 
 
 _GRAPH_SKIP_SOURCE_PREFIXES = ("summary-", "concept-", "entity-")
@@ -2962,7 +3003,8 @@ def build_typed_graph() -> dict[str, Any]:
       - `source` : raw source filename pulled from each page's `sources:` field
 
     Two edge types:
-      - `related-to`  : page ↔ page, from frontmatter `related:` (existing)
+      - `related-to`  : page ↔ page, from frontmatter `related:` or because one page's
+        text names the other's title (`_mention_links`); only between drawn pages
       - `derived-from`: page → source, from frontmatter `sources:`
     """
     existing = {p["filename"] for p in list_pages()}
@@ -2983,6 +3025,10 @@ def build_typed_graph() -> dict[str, Any]:
             g.nodes[page_id] = {"id": page_id, "type": "page", "label": title}
             g.relate(page_id, related)
         g.derive(page_id, sources, is_page)
+    for page_id, named in _mention_links().items():
+        g.relate(page_id, sorted(named))
+    # A link to a page that is no node (a source summary) would be counted, never drawn.
+    g.edges = [e for e in g.edges if e["type"] != "related-to" or e["to"] in g.nodes]
 
     _ontology_edges(g)
     for s in g.sources:

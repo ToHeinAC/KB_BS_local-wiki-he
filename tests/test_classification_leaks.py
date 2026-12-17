@@ -345,3 +345,19 @@ def test_agent_system_prompts_list_no_higher_level_files(classified_db, level):
     with session(level):
         prompts = [chat_agent._system_prompt(), agent._system_prompt("")]
     assert _leaked(prompts, level) == []
+
+
+def test_links_from_the_text_stay_inside_a_level(classified_db):
+    """A title named in the text (`mentions`) links only pages of the bound level."""
+    note = "---\ntitle: Bunker note\ntype: concept\n---\nSee Shielding public, Shielding {}.\n"
+    with db_context.clearance({DB: 2}):
+        for shard in TOKENS:
+            with db_context.using_db(shard):
+                (db_context.wiki_dir() / "note.md").write_text(note.format(STRICT))
+    with db_context.clearance({DB: 0}):
+        linked = wiki_engine.linked_pages(["note.md"])
+        assert [p["filename"] for p in linked] == ["public-page.md"]
+        assert _leaked(wiki_engine.build_typed_graph(), 0) == []
+    with db_context.clearance({DB: 2}), db_context.using_db("KI@strict"):
+        linked = wiki_engine.linked_pages(["note.md"])
+        assert [p["filename"] for p in linked] == [f"{STRICT_NAME}-page.md"]

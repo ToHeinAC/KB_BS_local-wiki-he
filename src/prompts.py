@@ -218,11 +218,12 @@ Instructions:
    Preserve relevant passages from chunk sources in detail. Copy relevant numbers, sizes, and references exactly as they appear in the original, never round or paraphrase. Format every citation as exactly [{source_name}] — this file name as written, never with a part marker or an extra ".md".
 2. Create or update concept/entity pages for key topics found in the source. If a topic matches one of the "Existing pages you may extend" listed above, REUSE that page's EXACT filename so it is updated, not duplicated.
 3. Begin every page body with a `## Key facts` block: 3-5 one-line bullets naming the page's main terms and facts. Then write the prose sections.
-4. Populate `related` frontmatter ONLY with filenames of pages whose topic is directly
-   and explicitly discussed in THIS source text in connection with the current page.
-   A link requires clear evidence in the source — loose thematic or domain overlap is
-   not sufficient. When in doubt, use an empty list. A missing link is less harmful
-   than a wrong one.
+4. Populate `related` with the filenames of the concept/entity pages this page's own text
+   refers to: pages you output in this response (before or after this one) and pages from the
+   "Existing pages" list. Link two pages when this source connects them, e.g. one defines,
+   requires, limits, is part of or is an exception to the other. Do not link pages that only
+   share the general subject area. Never list a summary-... page: code links every page to its
+   source.
 5. Note any contradictions with existing wiki content.
 6. Output each page in this exact format:
 
