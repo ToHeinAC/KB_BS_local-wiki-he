@@ -17,7 +17,7 @@ def _fake_llm(monkeypatch, ingest_response="", translation=""):
     """Route `ollama_client.generate` by prompt: translation vs everything else."""
     calls = []
 
-    def gen(system, prompt, temperature=0.3, model_id=None):
+    def gen(system, prompt, temperature=0.3, model_id=None, complete=False):
         calls.append((system, prompt))
         if prompt.startswith("Translate"):
             return translation(prompt) if callable(translation) else translation

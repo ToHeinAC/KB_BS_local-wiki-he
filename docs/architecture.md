@@ -178,7 +178,7 @@ upload[N] → dedup.is_duplicate()               # keyed on original upload byte
            → summary_slug = one stable summary-<source>.md for the whole doc (not per-Teil; für→fuer, legacy f-r slug reused)
            → ctx[lang] = lang.detect(full_text)                         # source language (new pages)
            → return ctx (system, index_text, meta_block, src_to_pages, registry, summary_slug, affected[], chunks, …)
-       → for each piece in file_processor.chunk_text(full_text):       # per 40 KB cut
+       → for each piece in file_processor.chunk_text(full_text):       # per 40 KB cut; ingest_piece halves one that does not fit or is cut off
            wiki_engine.ingest_piece(ctx, piece, i, n)
              → _select_affected_pages(piece, ctx[src_to_pages])         # BM25 over prior index → ranked pages (no LLM)
              → _build_candidate_index_block(ranked)                     # cheap key-facts index nudge (NOT full bodies)

@@ -66,17 +66,41 @@ Effect on the three existing databases, without a re-ingest:
 
 Same 11 files, same order, `LLM_THINK=low`, empty databases (17 December 2026):
 
-| | Inkling before | Inkling now | gemma4 before | gemma4 now (9 of 11 files) |
-|---|---|---|---|---|
-| Concept/entity pages | 76 | 194 | 48 | 129 |
-| Links written by the model | 10 | 192 | 52 | 263 |
-| Links to the summary, from these pages | 85 | 1 | 3 | 0 |
-| All links between concept pages (with mentions) | 64 | 332 | 90 | 425 |
-| Pages without any such link | 20 | 11 | 6 | 1 |
+| | Inkling before | Inkling now | gemma4 before | gemma4 now | qwen4 before | qwen4 now |
+|---|---|---|---|---|---|---|
+| Concept/entity pages | 76 | 169 | 48 | 144 | 246 | 342 |
+| Links written by the model | 10 | 148 | 52 | 297 | 329 | 774 |
+| Links to the summary, from these pages | 85 | 1 | 3 | 5 | 26 | 0 |
+| All links between concept pages (with mentions) | 64 | 344 | 90 | 499 | 545 | 1134 |
+| Pages without any such link | 20 | 6 | 6 | 1 | 15 | 4 |
 
-Inkling needed 88 minutes for all 11 files. The page counts are not the effect of the link rule
-alone: the older databases were built with other settings and another document order. The qwen4
-run was still going when this was written.
+Inkling needed 57 minutes for all 11 files, qwen4 107. The page counts are not the effect of the link rule
+alone: the older databases were built with other settings and another document order. gemma4's
+first nine files were ingested before the change of the next section, the last two with it.
+These runs used a response limit of 16384 tokens, half of today's.
+
+## Pieces that do not fit, responses that do not end
+
+Two faults showed up in the first re-ingest. gemma4's 32K window was too small for one piece of a
+regulation with long number tables, and Ollama's rejection ended the ingest of that file. 4 of
+Inkling's 59 responses repeated themselves until the 64K window was full (33 of 88 minutes); one
+wrote 151 near-identical pages.
+
+- **Response limit:** an ingest response ends at 32768 tokens (`model_profile.output_limit`).
+  Inkling's endless ones reached 43,000 to 49,000, normal ones at most 18,244 (qwen4). A limit of
+  16384 cut 6 normal responses of qwen4 in 71; with 32768 the three files concerned had none in
+  23 and took 29 instead of 54 minutes. No limit at `LLM_THINK=high`, where they reached 37,000.
+- **Halving:** a piece whose prompt is rejected or whose response is cut off is split at a
+  paragraph and ingested in halves, again if needed (`wiki_engine.ingest_piece`). Nothing of the
+  cut response is kept.
+- **Below 10,000 characters** a piece is not split further. The finished pages of a cut response
+  are kept and `log.md` gets an "Ingest incomplete" entry; a rejected prompt still raises.
+- **`index.md` and `log.md` from the model are ignored.** gemma4 and qwen4 sometimes write them,
+  which turned the log into a concept page.
+
+With this, gemma4 finished the regulation (13 pieces, 12 minutes; two responses that filled the
+window were redone in halves). Inkling had one cut response in 61, stopped at 16384 tokens
+after 170 seconds (about 6 minutes at 32768), and no incomplete part.
 
 ## Settings per model
 
@@ -89,14 +113,6 @@ run was still going when this was written.
 - Compare models only with the same document order, code version and thinking level.
 
 ## Limits
-
-- **Inkling sometimes does not stop.** 4 of its 59 responses ran until the 64K window was full
-  (about 8 minutes each, 33 of the 88 minutes), so those pieces may lack pages. Not examined
-  further; gemma had 1 cut response in 51.
-- **gemma4's 32K window can be too small.** The gemma run stopped in the tenth file (a regulation
-  with long number tables): that 40,000-character piece, the wiki index and the instructions
-  exceeded the window, and Ollama rejected the prompt, which ends the ingest of that file. A
-  larger `INGEST_NUM_CTX` or a smaller `MAX_INGEST_CHARS` avoids it.
 
 - More links do not prove better answers; answer quality per database was not measured.
 - Mentions need the title's words. They do not find paraphrases, or a German page's topic in an

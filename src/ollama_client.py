@@ -89,30 +89,68 @@ def embed(texts: list[str], model_id: str) -> list[list[float]]:
         raise RuntimeError(f"Ollama embed failed ({model_id}): {exc}") from exc
 
 
-def _generate_once(model: str, system: str, prompt: str, temperature: float, num_ctx: int) -> str:
+class PromptTooLong(RuntimeError):
+    """The prompt does not fit the context window."""
+
+
+class OutputCut(RuntimeError):
+    """The response hit its token limit or the end of the window; `text` is what arrived."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__("Ollama response cut off at its token limit")
+        self.text = text
+
+
+_TOO_LONG_MARKER = "longer than the context length"
+
+
+def _failure(exc: Exception) -> RuntimeError:
+    kind = PromptTooLong if _TOO_LONG_MARKER in str(exc) else RuntimeError
+    return kind(f"Ollama generate failed: {exc}")
+
+
+def _generate_once(
+    model: str, system: str, prompt: str, temperature: float, num_ctx: int, complete: bool
+) -> str:
+    request = model_profile.request(model, temperature, num_ctx)
+    limit = model_profile.output_limit(model)
+    if complete and limit:
+        request["options"]["num_predict"] = limit
     resp = _client().generate(
         model=model,
         system=system,
         prompt=prompt,
-        **model_profile.request(model, temperature, num_ctx),
+        **request,
     )
+    if complete and resp.get("done_reason") == "length":
+        raise OutputCut(resp["response"])
     return resp["response"]
 
 
 def generate(
-    system: str, prompt: str, temperature: float = 0.3, model_id: str | None = None
+    system: str,
+    prompt: str,
+    temperature: float = 0.3,
+    model_id: str | None = None,
+    complete: bool = False,
 ) -> str:
+    """One response. `complete=True` limits its length (`model_profile.output_limit`) and
+    raises `OutputCut` instead of returning a response that was cut off."""
     model = model_id or MODEL
     try:
-        return _generate_once(model, system, prompt, temperature, NUM_CTX)
+        return _generate_once(model, system, prompt, temperature, NUM_CTX, complete)
+    except OutputCut:
+        raise
     except Exception as exc:
         if not any(m in str(exc) for m in _CRASH_MARKERS):
-            raise RuntimeError(f"Ollama generate failed: {exc}") from exc
+            raise _failure(exc) from exc
     time.sleep(3)  # let Ollama respawn the worker before the half-context retry
     try:
-        return _generate_once(model, system, prompt, temperature, NUM_CTX // 2)
+        return _generate_once(model, system, prompt, temperature, NUM_CTX // 2, complete)
+    except OutputCut:
+        raise
     except Exception as exc:
-        raise RuntimeError(f"Ollama generate failed: {exc}") from exc
+        raise _failure(exc) from exc
 
 
 def generate_stream(

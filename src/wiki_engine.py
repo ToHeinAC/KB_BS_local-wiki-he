@@ -804,7 +804,7 @@ def _parse_llm_pages(response: str) -> list[dict[str, Any]]:
     for match in pattern.finditer(response):
         fname = match.group(1).strip()
         content = match.group(2).strip()
-        if content:
+        if content and fname not in _SYSTEM_PAGES:  # index and log are written by code
             pages.append({"filename": fname, "content": content})
     return pages
 
@@ -1174,7 +1174,46 @@ def _write_piece_page(ctx: dict[str, Any], page: dict[str, Any]) -> None:
 
 
 def ingest_piece(ctx: dict[str, Any], piece_text: str, index: int = 0, total: int = 1) -> None:
-    """Run the LLM wiki-synthesis for one 40 KB piece. Mutates `ctx` in place."""
+    """Run the LLM wiki-synthesis for one 40 KB piece. Mutates `ctx` in place.
+
+    A piece whose prompt does not fit the window, or whose response is cut off (a model
+    repeating itself), is ingested in halves; the other text also breaks the repetition."""
+    prompt = _piece_prompt(ctx, piece_text, index, total)
+    try:
+        response, pages = _synthesize_pages(ctx["system"], prompt)
+    except (ollama_client.PromptTooLong, ollama_client.OutputCut) as exc:
+        if len(piece_text) >= 2 * _MIN_PIECE_CHARS:
+            for i, half in enumerate(_halves(piece_text)):
+                ingest_piece(ctx, half, 2 * index + i, 2 * total)
+            return
+        if not isinstance(exc, ollama_client.OutputCut):
+            raise
+        response = exc.text.rpartition(_PAGE_END)[0]  # finished pages only
+        pages = _parse_llm_pages(response)
+        _append_log(
+            f"Ingest incomplete: {ctx['source_name']}",
+            f"The model's response to part {index + 1} of {total} was cut off.",
+        )
+    for page in pages:
+        _write_piece_page(ctx, page)
+    _resolve_links(ctx)
+    _note_markers(ctx, response)
+
+
+_MIN_PIECE_CHARS = 5000  # no half gets smaller than about this
+_PAGE_END = "=== END ==="
+
+
+def _halves(text: str) -> tuple[str, str]:
+    """`text` cut at the last paragraph (else line) break before its middle."""
+    mid = len(text) // 2
+    breaks = (text.rfind(sep, mid // 2, mid) + len(sep) for sep in ("\n\n", "\n"))
+    cut = next((b for b in breaks if b > mid // 2), mid)
+    return text[:cut], text[cut:]
+
+
+def _piece_prompt(ctx: dict[str, Any], piece_text: str, index: int, total: int) -> str:
+    """The ingest prompt of one piece, with the existing pages it most likely updates."""
     # BM25-select the existing pages THIS piece most likely updates, then inject
     # their content (rank-weighted budget) for an accurate merge. Per-piece so a
     # later piece of a long document can surface pages the first piece didn't.
@@ -1188,7 +1227,7 @@ def ingest_piece(ctx: dict[str, Any], piece_text: str, index: int = 0, total: in
     # actual merge is done deterministically in code below, so the small model
     # only needs a nudge to reuse an existing filename.
     existing_block = _build_candidate_index_block(ranked)
-    prompt = INGEST_PROMPT.format(
+    return INGEST_PROMPT.format(
         source_name=ctx["source_name"],
         part_note=f" (part {index + 1} of {total})" if total > 1 else "",
         meta_block=ctx["meta_block"],
@@ -1200,24 +1239,22 @@ def ingest_piece(ctx: dict[str, Any], piece_text: str, index: int = 0, total: in
         date=_date(),
     )
 
-    response, pages = _synthesize_pages(ctx["system"], prompt)
-    for page in pages:
-        _write_piece_page(ctx, page)
-    _resolve_links(ctx)
-    _note_markers(ctx, response)
-
 
 def _synthesize_pages(system: str, prompt: str) -> tuple[str, list[dict[str, str]]]:
     """(response, parsed pages) of the ingest call, retried once with a format nudge
     when the response carried no `=== filename.md ===` blocks."""
     response = ollama_client.generate(
-        system, prompt, temperature=0.3, model_id=ollama_client.INGEST_MODEL
+        system, prompt, temperature=0.3, model_id=ollama_client.INGEST_MODEL, complete=True
     )
     pages = _parse_llm_pages(response)
     if not pages:
         retry_prompt = INGEST_FORMAT_RETRY_PROMPT.format(prompt=prompt)
         response = ollama_client.generate(
-            system, retry_prompt, temperature=0.2, model_id=ollama_client.INGEST_MODEL
+            system,
+            retry_prompt,
+            temperature=0.2,
+            model_id=ollama_client.INGEST_MODEL,
+            complete=True,
         )
         pages = _parse_llm_pages(response)
     return response, pages

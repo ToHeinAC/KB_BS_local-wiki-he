@@ -116,6 +116,13 @@ def thinks(model: str) -> bool:
     return profile(model).always_reasons or think(model) not in (None, False)
 
 
+def output_limit(model: str) -> int | None:
+    """Token limit of one ingest response, reasoning included. A model that repeats
+    itself would fill the whole window (43,000 tokens and more). At `high` a normal
+    response reached 37,000, so there is no useful limit."""
+    return None if think(model) == "high" else 32768
+
+
 def request(model: str, temperature: float, num_ctx: int, **sampling: float) -> dict[str, Any]:
     """Keyword arguments for an ollama SDK generate/chat call: options and, if set, think."""
     options = {**profile(model).options, **sampling, "temperature": temperature, "num_ctx": num_ctx}
