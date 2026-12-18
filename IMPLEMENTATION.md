@@ -18,6 +18,7 @@ Rules: [AGENTS.md](AGENTS.md). Design: [docs/architecture.md](docs/architecture.
 | Ontology search eval | `uv run python scripts/eval_ontology_search.py --root <scratch dir>` (downloads public law texts; never writes `data/`) |
 | Heal missing search indexes | `uv run python scripts/heal_indexes.py` (also run by `scripts/run_app.py` before every start) |
 | Re-split originals after a chunker change | `uv run python scripts/rechunk_db.py --db <DB>` or `--all` (dry run; `--apply` cleans PDF soft-hyphen markers in originals, writes chunks, re-embeds changed sources, rebuilds the index) |
+| Rebuild DBs from originals, one model each | `uv run python scripts/rebuild_db.py snapshot --db <DB> --out <dir>`, then `rebuild --source <originals> --snapshot <dir> --user <maintainer> --target <DB>=<model> … [--replace] [--only <file>]` (replays the snapshot's ontology schema and per-source class/work/date; usage in the script docstring) |
 | Optional reranker | `uv sync --inexact --extra rerank` (see [docs/retrieval.md](docs/retrieval.md)) |
 
 - Port 8520 (8511 belongs to another app on this host). Both frontends serve under `/wiwi` to
