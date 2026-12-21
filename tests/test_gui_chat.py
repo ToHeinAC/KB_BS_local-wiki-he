@@ -17,6 +17,7 @@ import db_context
 import gui_app
 import gui_chat
 import gui_session
+import gui_trace
 import lex_index
 import tools
 import usage
@@ -463,3 +464,26 @@ async def test_a_spinner_turns_until_a_fast_answer_is_written(
         gate.set()
     await user.should_see("Fast answer", retries=100)
     await user.should_not_see(marker="working-spinner")
+
+
+async def test_an_ultra_deep_answer_runs_the_agent_in_ultra_mode_and_asks_for_patience(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release, seen = threading.Event(), {}
+
+    def agent(q: str, carry: list[str] | None = None, ultra: bool = False) -> Iterator[Any]:
+        seen["ultra"] = ultra
+        release.wait(5)
+        yield {"type": "final_answer", "content": ANSWER, "sources": ["ai.md"], "wiki_sources": []}
+
+    monkeypatch.setattr(chat_agent, "run_chat_agent", agent)
+    monkeypatch.setattr(tools, "current_run_audit", lambda db=None: None)
+    await _open(user)
+    (toggle,) = user.find("mode").elements
+    assert isinstance(toggle, ui.toggle)
+    toggle.set_value("Ultra deep")
+    await _ask(user, "Hard question")
+    await user.should_see(gui_trace.ULTRA_WAIT)
+    release.set()
+    await user.should_see("Ultra deep answer")
+    assert seen["ultra"] is True

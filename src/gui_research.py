@@ -6,6 +6,7 @@ local wiki; Deep is web-only. Including classified levels switches the web off (
 also rules Deep out, and locks that choice until the next New research.
 """
 
+import functools
 import os
 import time
 from collections.abc import Callable
@@ -26,7 +27,11 @@ import tools
 import ui_logic
 import wiki_engine
 
-METHODS = {"Quick": "Quick, wiki first", "Deep": "Deep, web only"}
+METHODS = {
+    "Quick": "Quick, wiki first",
+    "Deep": "Deep, web only",
+    gui_trace.ULTRA: "Ultra deep, web only",
+}
 _NO_RESULT = (
     "The run ended without producing a result. The timeline shows how far it got: "
     "try rephrasing, or start a New research."
@@ -172,6 +177,9 @@ async def run_research(
     run.running = True
     on_update()
     runner = deep_research_agent.run_deep_research if deep else research_agent.run_research_agent
+    ultra = deep and run.mode == gui_trace.ULTRA
+    if ultra:
+        runner = functools.partial(runner, ultra=True)
     stream = gui_session.stream_steps(
         runner, question_to_run, context, after=tools.current_run_audit
     )
@@ -193,7 +201,7 @@ async def run_research(
     gui_session.track(
         session,
         "research",
-        mode="Deep" if deep else "Quick",
+        mode=gui_trace.ULTRA if ultra else "Deep" if deep else "Quick",
         status="error" if run.error.strip() else "ok",
         duration_s=round(time.monotonic() - started, 1),
     )
@@ -309,7 +317,7 @@ class ResearchView:
     # --- running ----------------------------------------------------------------------------
 
     def _deep(self) -> bool:
-        return self.run.mode == "Deep" and not self.run.classified
+        return self.run.mode in ("Deep", gui_trace.ULTRA) and not self.run.classified
 
     async def _start(self) -> None:
         question = (self.question.value or "").strip()
@@ -370,6 +378,8 @@ class ResearchView:
             with ui.row().classes("items-center no-wrap gap-2"):
                 ui.spinner(size="1.4em").mark("working-spinner")
                 ui.label("Researching…").classes("muted")
+            if run.mode == gui_trace.ULTRA:
+                ui.label(gui_trace.ULTRA_WAIT).classes("muted").mark("ultra-wait")
         elif run.answer.strip():
             self._render_answer()
         elif run.error:
@@ -381,9 +391,9 @@ class ResearchView:
     def _render_answer(self) -> None:
         run = self.run
         text, notes = gui_cite.number_citations(run.answer)
-        ui.label("Deep research report" if run.mode == "Deep" else "Research report").classes(
-            "kicker"
-        )
+        ui.label(
+            f"{run.mode} research report" if run.mode != "Quick" else "Research report"
+        ).classes("kicker")
         ui.label(run.question).classes("headline")
         if run.interpreted:
             ui.label(f"Interpreted as: {run.interpreted}").classes("muted")

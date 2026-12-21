@@ -6,6 +6,8 @@ our adapter — event → step-dict mapping, citation extraction, report
 persistence, and the fall-back-to-Quick contract.
 """
 
+from typing import Any
+
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
@@ -533,3 +535,30 @@ def test_astream_sync_closes_its_event_loop(monkeypatch):
     assert events == [("write_research_brief", {"research_brief": "b"})]
     with pytest.raises(RuntimeError):
         asyncio.get_event_loop_policy().get_event_loop()
+
+
+# --- Ultra deep: the web graph on ULTRA_DEEP_MODEL, the Quick fallback on the main model ---
+
+
+def test_ultra_deep_runs_the_graph_on_the_ultra_model_and_falls_back_without_it(
+    monkeypatch, wiki_dir
+):
+    import model_profile
+
+    monkeypatch.delenv("ULTRA_DEEP_MODEL", raising=False)
+    seen: dict[str, Any] = {}
+
+    def graph(q, d):
+        seen["model"] = dra._configurable()["research_model"]
+        raise ValueError("boom")
+        yield  # pragma: no cover — makes this a generator
+
+    def fake_quick(question, wiki_context=""):
+        seen["quick_ultra"] = model_profile.ultra_active()
+        yield {"type": "final_answer", "content": "quick answer", "report_path": None}
+
+    monkeypatch.setattr(dra, "_astream_sync", graph)
+    monkeypatch.setattr(dra.quick_agent, "run_research_agent", fake_quick)
+    list(dra.run_deep_research("q?", "ctx", ultra=True))
+    assert seen == {"model": "ollama:muse-glimmer-1.5:30b", "quick_ultra": False}
+    assert dra._configurable()["research_model"] == f"ollama:{dra.MODEL}"

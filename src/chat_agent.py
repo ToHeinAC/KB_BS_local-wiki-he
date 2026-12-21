@@ -126,6 +126,16 @@ def window_chars(num_ctx: int, thinking: bool) -> int:
 
 
 WINDOW_CHARS = window_chars(ollama_client.NUM_CTX, model_profile.thinks(ollama_client.QUERY_MODEL))
+
+
+def window_budget() -> int:
+    """WINDOW_CHARS, or the ultra model's own budget inside an Ultra deep run."""
+    if not model_profile.ultra_active():
+        return WINDOW_CHARS
+    model = ollama_client.query_model()
+    return window_chars(ollama_client.num_ctx_for(model), model_profile.thinks(model))
+
+
 _TRIM_HEAD = 400  # what a trimmed tool result keeps: its header names file and section
 # A trim cuts the history down to this share of the budget, so the following turns resend
 # the same prefix and Ollama's prompt cache holds until the next trim.
@@ -161,12 +171,13 @@ def _trim(m: AnyMessage) -> AnyMessage:
 
 
 def _fit_window(
-    msgs: list[AnyMessage], trimmed: frozenset[int] = frozenset(), budget_chars: int = WINDOW_CHARS
+    msgs: list[AnyMessage], trimmed: frozenset[int] = frozenset(), budget_chars: int | None = None
 ) -> tuple[list[AnyMessage], frozenset[int]]:
     """The history to send and the indexes of its trimmed tool results. Earlier trims
     (`trimmed`) are reapplied as they were; once over budget, the oldest bulky results are
     cut to their head down to `_TRIM_TO` of it. think_tool notes and the latest tool result
     stay whole; the run's state is unchanged."""
+    budget_chars = window_budget() if budget_chars is None else budget_chars
     out = [_trim(m) if i in trimmed else m for i, m in enumerate(msgs)]
     cut = set(trimmed)
     excess = sum(map(_size, out)) - budget_chars
@@ -279,8 +290,9 @@ def query_llm(
     options (model_profile), the same as ollama_client sends. The full options dict goes
     along as a bound kwarg: ChatOllama has no field for runtime options such as
     draft_num_predict, and a bound `options` replaces the dict it builds from its fields."""
-    model = ollama_client.QUERY_MODEL
-    req = model_profile.request(model, temperature, ollama_client.NUM_CTX, **sampling)
+    model = ollama_client.query_model()
+    num_ctx = ollama_client.num_ctx_for(model)
+    req = model_profile.request(model, temperature, num_ctx, **sampling)
     top_k = sampling.get("top_k")
     return ChatOllama(
         model=model,
@@ -289,7 +301,7 @@ def query_llm(
         top_p=sampling.get("top_p"),
         top_k=None if top_k is None else int(top_k),
         reasoning=req.get("think"),
-        num_ctx=ollama_client.NUM_CTX,  # the app-wide window: no truncation, no model reload
+        num_ctx=num_ctx,  # the app-wide window: no truncation, no model reload
         client_kwargs={"timeout": timeout},  # ChatOllama drops a bare timeout=
     ).bind_tools(tools, options=req["options"])  # pyright: ignore[reportUnknownMemberType]  # bare Callable
 
@@ -298,7 +310,7 @@ def _build_llm() -> Runnable[LanguageModelInput, BaseMessage]:
     # The family's sampling (Gemma 4: Google's 1.0/0.95/64; Qwen4: its non-thinking set).
     # No thinking unless LLM_THINK asks: on the KI bench gemma cited unread sections and far
     # overran the time budget with it (bench/results/deep_chat_2026-10-22.md).
-    sampling = model_profile.chat_sampling(ollama_client.QUERY_MODEL)
+    sampling = model_profile.chat_sampling(ollama_client.query_model())
     temperature = sampling.pop("temperature")
     return query_llm(
         tool_module.with_ontology(tool_module.CHAT_TOOLS), LLM_TIMEOUT, temperature, **sampling
@@ -562,7 +574,7 @@ def _synthesize_fallback(question: str, all_messages: list[AnyMessage], directiv
             CHAT_FALLBACK_SYSTEM,
             prompt,
             temperature=0.3,
-            model_id=ollama_client.QUERY_MODEL,
+            model_id=ollama_client.query_model(),
         ).strip()
     except Exception:
         return ""
@@ -748,7 +760,7 @@ def _write_ledger_answer(mem: run_memory.RunMemory, question: str, directive: st
             CHAT_LEDGER_SYSTEM,
             prompt + (f"\n\n{directive}" if directive else ""),
             temperature=0.3,
-            model_id=ollama_client.QUERY_MODEL,
+            model_id=ollama_client.query_model(),
         ).strip()
     except Exception as exc:
         mem.ledger_verdict = ""
@@ -796,7 +808,7 @@ def _run_figures_check(question: str, limits: list[tuple[str, str]]) -> str:
             CHAT_CONDITION_SYSTEM,
             CHAT_CONDITION_PROMPT.format(question=question, limits=listed),
             temperature=0.0,
-            model_id=ollama_client.QUERY_MODEL,
+            model_id=ollama_client.query_model(),
         )
     except Exception:
         return ""
@@ -1081,7 +1093,7 @@ def _hyde_search(question: str) -> list[AnyMessage]:
                 question=question, language_directive=lang.response_directive(question)
             ),
             temperature=0.3,
-            model_id=ollama_client.QUERY_MODEL,
+            model_id=ollama_client.query_model(),
         ).strip()[:HYDE_CAP]
         hits = tool_module._raw_search_impl(queries=[passage])  # pyright: ignore[reportPrivateUsage]
     except Exception:
@@ -1129,10 +1141,19 @@ def _carried_read(refs: list[str]) -> list[AnyMessage]:
 
 
 def run_chat_agent(
-    question: str, carry: list[str] | None = None
+    question: str, carry: list[str] | None = None, ultra: bool = False
 ) -> Generator[dict[str, Any], None, None]:
     """Answer `question`; `carry` names the sections a follow-up's previous answer rested on
-    (its final step's `evidence_refs`), which code re-reads before the model's first turn."""
+    (its final step's `evidence_refs`), which code re-reads before the model's first turn.
+    `ultra` runs the same agent on ULTRA_DEEP_MODEL at ULTRA_DEEP_THINK (model_profile)."""
+    if not ultra:
+        yield from _run_chat(question, carry)
+        return
+    with model_profile.ultra_deep():
+        yield from _run_chat(question, carry)
+
+
+def _run_chat(question: str, carry: list[str] | None) -> Generator[dict[str, Any], None, None]:
     run_memory.begin_run(question)
     directive = lang.response_directive(question)
     try:

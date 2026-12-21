@@ -6,6 +6,7 @@ Fast answers come from the wiki, Deep answers from an agent that reads the origi
 produce the same message dicts, so the view does not care which one ran.
 """
 
+import functools
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -28,7 +29,7 @@ import tools
 import ui_logic
 import wiki_engine
 
-MODES = ("Fast", "Deep")
+MODES = ("Fast", "Deep", gui_trace.ULTRA)
 
 
 @dataclass
@@ -101,9 +102,10 @@ async def _deep_message(
 ) -> dict[str, Any]:
     acc = new_deep()
     steps: list[dict[str, Any]] = []
-    stream = gui_session.stream_steps(
-        chat_agent.run_chat_agent, question, carry, after=tools.current_run_audit
-    )
+    agent = chat_agent.run_chat_agent
+    if chat.mode == gui_trace.ULTRA:
+        agent = functools.partial(agent, ultra=True)
+    stream = gui_session.stream_steps(agent, question, carry, after=tools.current_run_audit)
     try:
         async for step in stream:
             steps.append(gui_trace.stamp(step))
@@ -145,11 +147,12 @@ async def run_turn(chat: Chat, prompt: str, on_update: Callable[[], None]) -> No
     interpreted = question if (followup and question.strip() != prompt.strip()) else None
     chat.messages.append({"role": "user", "content": prompt})
     chat.live = {"question": prompt, "interpreted": interpreted, "steps": []}
-    if chat.mode != "Deep":
+    chat.live["ultra"] = chat.mode == gui_trace.ULTRA
+    if chat.mode == "Fast":
         chat.live["partial"] = ""  # the Fast answer as it is written
     on_update()
     try:
-        if chat.mode == "Deep":
+        if chat.mode != "Fast":
             carry = followup.get("refs") if followup else None
             message = await _deep_message(chat, question, carry, on_update)
         else:
@@ -324,6 +327,7 @@ class ChatView:
         toggle.classes("toggle").mark("mode")
         ui.label(
             "Deep reads the original documents and cites them by section. It takes about a minute."
+            " Ultra deep does the same with a larger LLM that thinks longer: several minutes."
         ).classes("hint")
         ui.label("Search in").classes("label q-mt-md")
         for shard in reachable(self.session):
@@ -396,6 +400,8 @@ class ChatView:
             ui.spinner(size="1.4em").mark("working-spinner")
             if "partial" not in live:
                 ui.label("Working… the steps appear on the left.").classes("muted")
+                if live.get("ultra"):
+                    ui.label(gui_trace.ULTRA_WAIT).classes("muted").mark("ultra-wait")
                 return
             hint = ui.label("Searching the wiki and the originals…").classes("muted")
         text = ui.markdown("").classes("prose")

@@ -1063,3 +1063,39 @@ def test_a_question_without_figures_gets_no_comparison(monkeypatch):
     chat_agent._write_ledger_answer(mem, mem.question, "")
     assert asked == []
     assert not mem.condition_tried
+
+
+# --- Ultra deep: the same agent on ULTRA_DEEP_MODEL at ULTRA_DEEP_THINK ---
+
+
+def test_ultra_deep_builds_the_llm_on_the_ultra_model_and_window(monkeypatch):
+    import model_profile
+
+    monkeypatch.delenv("ULTRA_DEEP_MODEL", raising=False)
+    monkeypatch.delenv("ULTRA_DEEP_THINK", raising=False)
+    monkeypatch.delenv("INGEST_NUM_CTX", raising=False)
+    monkeypatch.setattr(chat_agent.ollama_client, "host", lambda: "http://127.0.0.1:11434")
+    with model_profile.ultra_deep():
+        llm: Any = chat_agent._build_llm()
+        budget = chat_agent.window_budget()
+    assert llm.bound.model == "muse-glimmer-1.5:30b"
+    assert llm.bound.reasoning == "xhigh"
+    assert llm.bound.num_ctx == 65536
+    assert budget == chat_agent.window_chars(65536, thinking=True)
+    assert chat_agent.window_budget() == chat_agent.WINDOW_CHARS
+
+
+def test_run_chat_agent_marks_only_an_ultra_run(monkeypatch):
+    import model_profile
+
+    seen: list[bool] = []
+
+    def build() -> Any:
+        seen.append(model_profile.ultra_active())
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(chat_agent, "_build_llm", build)
+    list(chat_agent.run_chat_agent("q", ultra=True))
+    list(chat_agent.run_chat_agent("q"))
+    assert seen == [True, False]
+    assert not model_profile.ultra_active()

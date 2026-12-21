@@ -56,7 +56,7 @@ the codebase. `scripts/run_app.py` reads `FRONTEND` and starts the matching serv
   `/maintenance`, `/admin`), each wrapped by `guard`; a signed-out visitor goes to `/login`, and Admin (admins) sends
   everyone else home. There is no separate Upload page: it is the right column of 2BrAIn. The selected database (edition) sits
   in a green box in the running head. `GET /wiwi/_api/gpu` serves the same JSON as the Streamlit route.
-- **Chat (`src/gui_chat.py`, `src/gui_cite.py`):** three columns (1/4, 1/2, 1/4, as on Research): a rail (Fast/Deep toggle, "Search in" checkboxes per
+- **Chat (`src/gui_chat.py`, `src/gui_cite.py`):** three columns (1/4, 1/2, 1/4, as on Research): a rail (Fast/Deep/Ultra deep toggle; Ultra deep is Deep on `ULTRA_DEEP_MODEL` at `ULTRA_DEEP_THINK`, and its live answer adds the `gui_trace.ULTRA_WAIT` "time for a coffee" line beside the spinner, "Search in" checkboxes per
   reachable level, folded into one line such as "Deep · KI" once a question is asked; then a Deep answer's timeline
   "How the answer ran", live while it runs, so it sits at the top; the conversation's questions, New conversation), the reading column (question as headline, answer, actions, the follow-up banner, the input — an autogrowing textarea, so a long question wraps instead of scrolling out of view; Enter asks, Shift+Enter breaks the line, and Research's question and follow-up fields work the same)
   and a margin column of numbered source notes. A Fast answer streams: the worker appends each piece to
@@ -105,7 +105,7 @@ the codebase. `scripts/run_app.py` reads `FRONTEND` and starts the matching serv
   and the reader opens a node through its own shard (`_node`, `_reader_data(page, shard)`). Index and Find stay on the
   normal level there and say so. Details and cache rule: [security.md](security.md) §Reads. Graph data is computed in a worker and
   cached per shard by `graph_widget._payload`, the cache the classification leak suite covers.
-- **Research (`src/gui_research.py`):** a question bar (question, Quick/Deep method, "Include classified levels", Start,
+- **Research (`src/gui_research.py`):** a question bar (question, Quick/Deep/Ultra deep method — Ultra deep is the web-only Deep graph on `ULTRA_DEEP_MODEL`, with the same coffee line while it runs, "Include classified levels", Start,
   New research) above three columns (1/4, 1/2, 1/4). Left: the figures box (sub-tasks, web searches, pages read,
   sources cited; from a Deep run's metrics), a timeline "How the research ran" built from the persisted steps
   (`gui_trace`; `ResearchComplete` is a finished-phase line, never `— {}`; a Deep to Quick fallback `notice` is shown)

@@ -13,6 +13,9 @@ from typing import Any
 
 from nicegui import ui
 
+ULTRA = "Ultra deep"
+ULTRA_WAIT = "Ultra deep can take a few minutes. Time for a coffee 🙂"
+
 
 @dataclass(frozen=True)
 class TraceItem:

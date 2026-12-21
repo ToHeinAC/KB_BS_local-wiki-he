@@ -67,6 +67,9 @@ bench (low effort, shipped draft, 32K) gave 159–180 tok/s on maths and code, o
 - **Sampling.** The Modelfile names `temperature 1`, `top_k 64`, `top_p 0.95`; only the
   temperature is sent for Deep chat, the rest stays with Ollama.
 - **Window and VRAM.** 64K stays on one card at about 21 GiB during ingest.
+- **Ultra deep.** It is the default `ULTRA_DEEP_MODEL`: an Ultra deep run in Chat sends it
+  `ULTRA_DEEP_THINK` (`xhigh` by default; needs the ollama SDK ≥ 0.6.5, whose request types
+  accept that level) in its own 64K window, see [configuration.md](configuration.md).
 - **Ingest.** The StrlSch_DE rebuild took 63 minutes (Inkling 2: 52) and wrote 2.6× as many
   pages, mostly one per statute section; see [ingest_linking.md](ingest_linking.md).
 

@@ -17,6 +17,7 @@ import deep_research_agent
 import gui_app
 import gui_research
 import gui_session
+import gui_trace
 import tools
 import usage
 import wiki_engine
@@ -460,3 +461,25 @@ async def test_a_spinner_turns_while_the_research_runs(
         gate.set()
     await _see(user, "Research report")
     await user.should_not_see(marker="working-spinner")
+
+
+async def test_an_ultra_deep_run_goes_to_the_web_graph_in_ultra_mode_and_asks_for_patience(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release, seen = threading.Event(), {}
+
+    def ultra_run(q: str, ctx: str, ultra: bool = False) -> Iterator[dict[str, Any]]:
+        seen["ultra"] = ultra
+        release.wait(5)
+        yield from deep_run(q, ctx)
+
+    monkeypatch.setattr(deep_research_agent, "run_deep_research", ultra_run)
+    await _open(user)
+    (toggle,) = user.find("research-method").elements
+    assert isinstance(toggle, ui.toggle)
+    toggle.set_value("Ultra deep")
+    await _start(user)
+    await _see(user, gui_trace.ULTRA_WAIT)
+    release.set()
+    await _see(user, "Ultra deep research report")
+    assert seen["ultra"] is True

@@ -45,6 +45,7 @@ import agent as quick_agent
 import classification
 import db_context
 import lang
+import model_profile
 import okf
 import ollama_client
 from prompts import DEEP_RESEARCH_FALLBACK_NOTICE, DEEP_RESEARCH_QUESTION
@@ -123,7 +124,7 @@ def _configurable() -> dict[str, Any]:
     *before* this dict, so a stray `RESEARCH_MODEL` / `SEARCH_API` in the
     environment would win. That is why our knobs are namespaced `DEEP_RESEARCH_*`.
     """
-    model = f"ollama:{MODEL}"
+    model = f"ollama:{model_profile.ultra_model() if model_profile.ultra_active() else MODEL}"
     return {
         "research_model": model,
         "final_report_model": model,
@@ -401,14 +402,25 @@ def _run_graph(question: str, directive: str) -> Generator[dict[str, Any], None,
     }
 
 
+def _graph_steps(question: str, directive: str, ultra: bool) -> Iterator[dict[str, Any]]:
+    """The web graph's steps; an Ultra deep run puts every role on ULTRA_DEEP_MODEL. The
+    vendored graph has no think knob, so that model reasons at its own default."""
+    if not ultra:
+        yield from _run_graph(question, directive)
+        return
+    with model_profile.ultra_deep():
+        yield from _run_graph(question, directive)
+
+
 def run_deep_research(
-    question: str, wiki_context: str = ""
+    question: str, wiki_context: str = "", ultra: bool = False
 ) -> Generator[dict[str, Any], None, None]:
     """Web-only Deep Research over the vendored open_deep_research graph.
 
     `wiki_context` is ignored by Deep mode itself (it is web-only) and is passed
     through only to the Quick-mode fallback, so the Research page can dispatch to
-    either mode with one call signature.
+    either mode with one call signature. `ultra` runs the graph on ULTRA_DEEP_MODEL;
+    the Quick fallback stays on the main model.
     """
     if not os.getenv("TAVILY_API_KEY"):
         yield {"type": "error", "content": "TAVILY_API_KEY not set — Deep Research is web-only."}
@@ -428,7 +440,7 @@ def run_deep_research(
 
     directive = lang.response_directive(question)
     fell_back = False
-    for step in _run_graph(question, directive):
+    for step in _graph_steps(question, directive, ultra):
         if step["type"] == "notice":
             fell_back = True
         yield step

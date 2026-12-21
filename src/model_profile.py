@@ -38,12 +38,19 @@ Why Muse Glimmer needs one (same box, see docs/models.md):
 - 64K fits on one 24 GiB card at about 21 GiB resident (StrlSch_DE rebuild); the VRAM
   estimate stays the store's blob size (19 GB), which is close enough for the pinning check.
 
-Pure: reads environment variables only.
+Ultra deep (Chat and Research): one run on ``ULTRA_DEEP_MODEL`` at ``ULTRA_DEEP_THINK``,
+marked by the ``ultra_deep()`` context. Inside it, requests to that model carry the ultra
+level; every other request keeps its profile.
+
+Pure: reads environment variables and the run's ultra-deep flag only.
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -52,6 +59,10 @@ Think = bool | str  # False/True or an effort level the ollama SDK accepts
 _LEVELS = ("low", "medium", "high")
 _OFF = ("off", "false", "0", "no", "none")
 _ON = ("on", "true", "1", "yes")
+_ULTRA_LEVELS = (*_LEVELS, "xhigh")
+_ULTRA_DEFAULT_MODEL = "muse-glimmer-1.5:30b"
+
+_ultra: ContextVar[bool] = ContextVar("ultra_deep", default=False)
 
 
 @dataclass(frozen=True)
@@ -115,8 +126,39 @@ def profile(model: str) -> Profile:
     return DEFAULT
 
 
+def ultra_model() -> str:
+    return (os.getenv("ULTRA_DEEP_MODEL") or "").strip() or _ULTRA_DEFAULT_MODEL
+
+
+def ultra_think() -> Think:
+    """`ULTRA_DEEP_THINK` when it names a level (xhigh included) or on/off, else "xhigh"."""
+    raw = (os.getenv("ULTRA_DEEP_THINK") or "").strip().lower()
+    if raw in _ULTRA_LEVELS:
+        return raw
+    if raw in _OFF:
+        return False
+    return True if raw in _ON else "xhigh"
+
+
+@contextmanager
+def ultra_deep() -> Generator[None]:
+    """Mark the current run as Ultra deep for as long as the block lasts."""
+    token = _ultra.set(True)
+    try:
+        yield
+    finally:
+        _ultra.reset(token)
+
+
+def ultra_active() -> bool:
+    return _ultra.get()
+
+
 def think(model: str) -> Think | None:
-    """The think field to send: `LLM_THINK` when it holds a usable value, else the profile's."""
+    """The think field to send: the ultra level for the ultra model inside an Ultra deep
+    run, else `LLM_THINK` when it holds a usable value, else the profile's."""
+    if _ultra.get() and model == ultra_model():
+        return ultra_think()
     raw = (os.getenv("LLM_THINK") or "").strip().lower()
     if raw in _LEVELS:
         return raw
@@ -136,7 +178,7 @@ def output_limit(model: str) -> int | None:
     """Token limit of one ingest response, reasoning included. A model that repeats
     itself would fill the whole window (43,000 tokens and more). At `high` a normal
     response reached 37,000, so there is no useful limit."""
-    return None if think(model) == "high" else 32768
+    return None if think(model) in ("high", "xhigh") else 32768
 
 
 def request(model: str, temperature: float, num_ctx: int, **sampling: float) -> dict[str, Any]:

@@ -23,6 +23,8 @@ QWEN4 = "qwen4:35b-a3b"
 def _clean_env(monkeypatch):
     monkeypatch.delenv("LLM_THINK", raising=False)
     monkeypatch.delenv("INGEST_NUM_CTX", raising=False)
+    monkeypatch.delenv("ULTRA_DEEP_MODEL", raising=False)
+    monkeypatch.delenv("ULTRA_DEEP_THINK", raising=False)
 
 
 @pytest.mark.parametrize(
@@ -182,3 +184,37 @@ def test_glimmer_thinks_low_in_a_64k_window_with_only_the_card_temperature():
 def test_glimmer_reserves_window_for_reasoning_even_when_it_is_off(monkeypatch):
     monkeypatch.setenv("LLM_THINK", "off")
     assert model_profile.thinks(GLIMMER)
+
+
+# --- Ultra deep: one run on ULTRA_DEEP_MODEL at ULTRA_DEEP_THINK ---
+
+
+def test_ultra_deep_defaults_to_muse_glimmer_at_xhigh():
+    assert model_profile.ultra_model() == GLIMMER
+    with model_profile.ultra_deep():
+        assert model_profile.think(GLIMMER) == "xhigh"
+        assert model_profile.output_limit(GLIMMER) is None
+    assert model_profile.think(GLIMMER) == "low"  # outside the run: the profile again
+
+
+def test_ultra_deep_reads_model_and_level_from_the_env(monkeypatch):
+    monkeypatch.setenv("ULTRA_DEEP_MODEL", QWEN4)
+    monkeypatch.setenv("ULTRA_DEEP_THINK", "medium")
+    with model_profile.ultra_deep():
+        assert model_profile.ultra_active()
+        assert model_profile.think(QWEN4) == "medium"
+        assert model_profile.think(GLIMMER) == "low"  # only the ultra model is forced
+    assert not model_profile.ultra_active()
+
+
+@pytest.mark.parametrize("raw", ["", "bogus"])
+def test_an_unusable_ultra_level_falls_back_to_xhigh(monkeypatch, raw):
+    monkeypatch.setenv("ULTRA_DEEP_THINK", raw)
+    with model_profile.ultra_deep():
+        assert model_profile.think(GLIMMER) == "xhigh"
+
+
+def test_the_sdk_accepts_xhigh():
+    from ollama._types import ChatRequest
+
+    assert ChatRequest(model=GLIMMER, think="xhigh").think == "xhigh"

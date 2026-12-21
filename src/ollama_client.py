@@ -38,6 +38,19 @@ NUM_CTX = model_profile.context_window(MODEL)
 _CRASH_MARKERS = ("GGML_ASSERT", "process has terminated", "status code: 500")
 
 
+def query_model() -> str:
+    """The query role's model: ULTRA_DEEP_MODEL inside an Ultra deep run, else QUERY_MODEL."""
+    return model_profile.ultra_model() if model_profile.ultra_active() else QUERY_MODEL
+
+
+def num_ctx_for(model: str) -> int:
+    """The app-wide window, except for the ultra model inside an Ultra deep run: that model
+    gets its own family's window (it is loaded for the run anyway)."""
+    if model_profile.ultra_active() and model == model_profile.ultra_model():
+        return model_profile.context_window(model)
+    return NUM_CTX
+
+
 def host() -> str:
     """Base URL of the Ollama daemon this app talks to.
 
@@ -137,8 +150,9 @@ def generate(
     """One response. `complete=True` limits its length (`model_profile.output_limit`) and
     raises `OutputCut` instead of returning a response that was cut off."""
     model = model_id or MODEL
+    ctx = num_ctx_for(model)
     try:
-        return _generate_once(model, system, prompt, temperature, NUM_CTX, complete)
+        return _generate_once(model, system, prompt, temperature, ctx, complete)
     except OutputCut:
         raise
     except Exception as exc:
@@ -146,7 +160,7 @@ def generate(
             raise _failure(exc) from exc
     time.sleep(3)  # let Ollama respawn the worker before the half-context retry
     try:
-        return _generate_once(model, system, prompt, temperature, NUM_CTX // 2, complete)
+        return _generate_once(model, system, prompt, temperature, ctx // 2, complete)
     except OutputCut:
         raise
     except Exception as exc:

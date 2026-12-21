@@ -285,3 +285,35 @@ def test_llm_think_reaches_the_request(monkeypatch):
     mock.generate.return_value = {"response": "ok"}
     ollama_client.generate("s", "p", model_id=QWEN4)
     assert mock.generate.call_args.kwargs["think"] == "low"
+
+
+# --- Ultra deep: the query role moves to ULTRA_DEEP_MODEL in its own window ---
+
+
+def test_ultra_deep_moves_the_query_role_and_its_window(monkeypatch):
+    import model_profile
+
+    monkeypatch.delenv("ULTRA_DEEP_MODEL", raising=False)
+    monkeypatch.delenv("INGEST_NUM_CTX", raising=False)
+    glimmer = "muse-glimmer-1.5:30b"
+    assert ollama_client.query_model() == ollama_client.QUERY_MODEL
+    with model_profile.ultra_deep():
+        assert ollama_client.query_model() == glimmer
+        assert ollama_client.num_ctx_for(glimmer) == 65536
+        assert ollama_client.num_ctx_for("gemma4:e4b") == ollama_client.NUM_CTX
+    assert ollama_client.num_ctx_for(glimmer) == ollama_client.NUM_CTX
+
+
+def test_generate_in_an_ultra_run_sends_the_ultra_level_and_window(monkeypatch):
+    import model_profile
+
+    monkeypatch.delenv("ULTRA_DEEP_MODEL", raising=False)
+    monkeypatch.delenv("INGEST_NUM_CTX", raising=False)
+    mock = _make_mock(monkeypatch)
+    mock.generate.return_value = {"response": "ok"}
+    with model_profile.ultra_deep():
+        ollama_client.generate("s", "p", model_id=ollama_client.query_model())
+    kwargs = mock.generate.call_args.kwargs
+    assert kwargs["model"] == "muse-glimmer-1.5:30b"
+    assert kwargs["think"] == "xhigh"
+    assert kwargs["options"]["num_ctx"] == 65536
