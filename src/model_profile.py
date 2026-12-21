@@ -35,7 +35,8 @@ Why Muse Glimmer needs one (same box, see docs/models.md):
 - With ``think`` omitted it reasons at its own default, "xhigh": 343 tokens for a
   one-word answer against 91 at "low". ``think=False`` still emitted reasoning text, so
   "low" is sent and ``always_reasons`` keeps the window reserve, as for Inkling 2.
-- The 64K window and the absence of a VRAM figure are unmeasured starting values.
+- 64K fits on one 24 GiB card at about 21 GiB resident (StrlSch_DE rebuild); the VRAM
+  estimate stays the store's blob size (19 GB), which is close enough for the pinning check.
 
 Pure: reads environment variables only.
 """

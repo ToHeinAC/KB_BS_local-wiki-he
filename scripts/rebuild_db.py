@@ -24,7 +24,8 @@ Usage (the StrlSch_DE family; models as in .env.example):
         --snapshot ideas/StrlSch_DE_snapshot --user "T. Hein" --replace \\
         --target StrlSch_DE=gemma4:e4b \\
         --target StrlSch_DE_qwen4=qwen4:35b-a3b \\
-        --target StrlSch_DE_inkling2=inkling-2-mini:26b-a5b
+        --target StrlSch_DE_inkling2=inkling-2-mini:26b-a5b \\
+        --target StrlSch_DE_muse_glimmer=muse-glimmer-1.5:30b
 """
 
 from __future__ import annotations

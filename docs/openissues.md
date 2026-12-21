@@ -328,3 +328,4 @@ is append-only, so the next tranche will need the same treatment.
 | Priority 3 — chunked lint for small models | Deferred. Programmatic orphan check (above) reduces lint reliance for that category, but contradictions/gaps passes still load all pages in one prompt. |
 | Priority 5 — context budget management | Deferred. The new ingest path bounds existing-content injection to 8K chars; index is still full-text. A first-class budget manager remains a future cleanup. |
 | Gap 5 — log not machine-parsed for source-version awareness | Deferred. Low-impact for the current scale. |
+| Placeholder contradictions counted | Open. muse-glimmer writes `(none found)` / `(none)` where it found no contradiction, and ingest counts these as contradictions (8 in the StrlSch_DE rebuild). Filter them in code. |

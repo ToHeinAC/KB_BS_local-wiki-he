@@ -13,7 +13,7 @@ prefix (`qwen4:35b-a3b`, `hf.co/Qwen/Qwen4-35B-A3B` → `qwen4`).
 | `qwen4` | `false` | `top_p 0.8`, `top_k 20`, `draft_num_predict 0` | 0.7 / 0.8 / 20 | 65536 | 21 GiB |
 
 | `inkling-2` | `low` | `draft_num_predict 0` | 1.0 / Ollama's / Ollama's | 65536 | 20 GiB |
-| `muse-glimmer` | `low` (reasons even at `false`) | none | 1.0 / Ollama's / Ollama's | 65536 (not yet measured) | store blob size |
+| `muse-glimmer` | `low` (reasons even at `false`) | none | 1.0 / Ollama's / Ollama's | 65536 | store blob size |
 
 The caller's temperature always wins (selection and lint calls use 0.0–0.3).
 `INGEST_NUM_CTX` and `LLM_THINK` override the profile.
@@ -56,6 +56,19 @@ bench (low effort, shipped draft, 32K) gave 159–180 tok/s on maths and code, o
   1.7 GiB, which with 64K leaves too little of a 24 GiB card for the pinning check. So it is off.
 - **Window and VRAM.** 64K without the draft takes about 19.7 GiB. 128K fits only without it
   (21.8 GiB); with the draft it fails to load.
+
+## Why Muse Glimmer has these settings
+
+`muse-glimmer-1.5:30b` (27.9B, Q4_K_S, Ollama ≥ 0.40.25), measured December 2026:
+
+- **Thinking.** With the field omitted it reasons at its own default `xhigh`: 343 tokens for a
+  one-word answer, against 91 at `low` and 51 at `false`. `false` still emitted reasoning
+  text, so the profile sends `low` and sets `always_reasons`, as for Inkling 2.
+- **Sampling.** The Modelfile names `temperature 1`, `top_k 64`, `top_p 0.95`; only the
+  temperature is sent for Deep chat, the rest stays with Ollama.
+- **Window and VRAM.** 64K stays on one card at about 21 GiB during ingest.
+- **Ingest.** The StrlSch_DE rebuild took 63 minutes (Inkling 2: 52) and wrote 2.6× as many
+  pages, mostly one per statute section; see [ingest_linking.md](ingest_linking.md).
 
 Fast chat: Inkling took a question that followed an excerpt's bare headings for part of the
 material (4 of 4 runs of one question, at `low`, `medium` and `off`). The `END OF MATERIAL` line

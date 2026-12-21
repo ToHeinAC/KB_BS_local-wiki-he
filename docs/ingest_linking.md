@@ -79,6 +79,29 @@ alone: the older databases were built with other settings and another document o
 first nine files were ingested before the change of the next section, the last two with it.
 These runs used a response limit of 16384 tokens, half of today's.
 
+## Fourth model: Muse Glimmer
+
+`scripts/rebuild_db.py` built `StrlSch_DE_muse_glimmer` with `muse-glimmer-1.5:30b` from the same
+snapshot (21 December 2026): 364 pages created, 34 updated, none failed, 63 minutes. The other
+three rebuilds created 113–139. The difference is granularity, not duplication:
+
+| Pages created from | Muse Glimmer | Inkling 2 |
+|---|---|---|
+| StrlSchG | 90 | 29 |
+| StrlSchV | 89 | 23 |
+| Euratom directive, AtG, VwVfG | 119 | 67 |
+| The other six files | 66 | 20 |
+
+- 87 page names point to one section or annex (`vorbescheid-paragraph-7a-atg`), against 12–19
+  for the other models. Most similar names are a general page beside narrower ones
+  (`verwaltungsakt`, `widerruf-rechtmaessigen-verwaltungsaktes`).
+- A few are true near-duplicates that `_route_page` did not catch because the names differ:
+  `enteignung-endlagerung` / `…-paragraph-9d-atg`, `erkennungsgrenze` / `nachweisgrenze` /
+  `erkennungsgrenze-nachweisgrenze`, `din-iso-11929` / `din-iso-11929-beiblatt-1`.
+- Median page length 2.4 KB; 90 % are above 1.8 KB, so the pages are not stubs.
+- Its report lists 8 contradictions; all are placeholders such as `(none found)`
+  ([openissues.md](openissues.md)).
+
 ## Pieces that do not fit, responses that do not end
 
 Two faults showed up in the first re-ingest. gemma4's 32K window was too small for one piece of a
