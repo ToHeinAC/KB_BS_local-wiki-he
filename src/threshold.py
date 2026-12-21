@@ -103,15 +103,24 @@ def verified(
     quote in the same dimension; None otherwise (the model invented or mismatched one)."""
     if spec is None:
         return None
+    condition = _unnegated(spec["condition"])
     facts = _facts(spec["facts"], question)
-    used = _uses(spec["condition"], facts, limits) if facts else None
+    used = _uses(condition, facts, limits) if facts else None
     if not used:
         return None
     return Verified(
         facts={k: v.text for k, v in facts.items()} if facts else {},
-        condition=cast(dict[str, Any], spec["condition"]),
+        condition=cast(dict[str, Any], condition),
         quotes=list(dict.fromkeys(used)),
     )
+
+
+def _unnegated(condition: Any) -> Any:
+    """`condition` without a NOT around it: the block reports the quoted rule's own
+    condition, and a model asking "is it the other category?" would invert that verdict."""
+    while isinstance(condition, dict) and condition.get("op") == "not":  # pyright: ignore[reportUnknownMemberType]
+        condition = condition.get("arg")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    return condition  # pyright: ignore[reportUnknownVariableType]
 
 
 def block(evaluation: str, quotes: list[tuple[str, str]], labels: dict[str, str]) -> str:

@@ -65,6 +65,15 @@ def test_a_spec_with_an_invented_or_unusable_part_is_refused(path, bad):
     assert threshold.verified(spec, QUESTION, LIMITS) is None
 
 
+def test_a_negated_rule_is_checked_as_the_rule_itself():
+    # The block reports "the condition of the quoted rule": a model that wraps the rule
+    # in NOT (answering "is it the other category?") would invert that verdict.
+    spec = {"facts": SPEC["facts"], "condition": {"op": "not", "arg": SPEC["condition"]}}
+    v = threshold.verified(spec, QUESTION, LIMITS)
+    assert v is not None
+    assert v.condition == SPEC["condition"]
+
+
 def test_a_between_range_is_checked_on_both_bounds():
     spec = {
         "facts": {"masse": "12 kg"},

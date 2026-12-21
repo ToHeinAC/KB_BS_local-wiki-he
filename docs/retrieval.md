@@ -286,7 +286,9 @@ comparison is therefore code's job, in three places:
   and the limits to an `evaluate_condition` tree, `or` where the quote says "oder". Code then
   checks the tree (`threshold.verified`): every fact must be a figure the question gives, and
   every limit a figure one of the quotes states, in the dimension of its fact. A spec that
-  fails a check is dropped. Code evaluates the tree, and the result goes into the ledger prompt
+  fails a check is dropped. A `not` around the whole tree is removed: the block reports the quoted
+  rule's own condition, and a model that negates it ("is it nuclear fuel?" instead of "does
+  the exemption apply?") inverted the verdict and with it the ledger answer. Code evaluates the tree, and the result goes into the ledger prompt
   as final (`CHAT_LEDGER_CHECK`). After the gate's verdict, code adds the comparison right after
   the direct answer: the limit quotes verbatim, the evaluator's trace and what the result
   means (`CHAT_CONDITION_BLOCK`). It runs once per set of limits, and the trace logs
