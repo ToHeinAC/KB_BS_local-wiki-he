@@ -159,3 +159,26 @@ def test_inkling2_reserves_window_for_reasoning_even_when_it_is_off(monkeypatch,
     monkeypatch.setenv("LLM_THINK", raw)
     assert model_profile.thinks(INKLING2)
     assert model_profile.think(INKLING2) == (False if raw == "off" else "low")
+
+
+# --- Muse Glimmer: thinks at xhigh unless told, and think=False still reasons ---
+
+GLIMMER = "muse-glimmer-1.5:30b"
+
+
+def test_glimmer_tags_get_the_glimmer_profile():
+    assert model_profile.profile(GLIMMER).name == "muse-glimmer"
+
+
+def test_glimmer_thinks_low_in_a_64k_window_with_only_the_card_temperature():
+    assert model_profile.request(GLIMMER, 0.2, 65536) == {
+        "think": "low",
+        "options": {"temperature": 0.2, "num_ctx": 65536},
+    }
+    assert model_profile.context_window(GLIMMER) == 65536
+    assert model_profile.chat_sampling(GLIMMER) == {"temperature": 1.0}
+
+
+def test_glimmer_reserves_window_for_reasoning_even_when_it_is_off(monkeypatch):
+    monkeypatch.setenv("LLM_THINK", "off")
+    assert model_profile.thinks(GLIMMER)

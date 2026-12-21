@@ -13,6 +13,7 @@ prefix (`qwen4:35b-a3b`, `hf.co/Qwen/Qwen4-35B-A3B` → `qwen4`).
 | `qwen4` | `false` | `top_p 0.8`, `top_k 20`, `draft_num_predict 0` | 0.7 / 0.8 / 20 | 65536 | 21 GiB |
 
 | `inkling-2` | `low` | `draft_num_predict 0` | 1.0 / Ollama's / Ollama's | 65536 | 20 GiB |
+| `muse-glimmer` | `low` (reasons even at `false`) | none | 1.0 / Ollama's / Ollama's | 65536 (not yet measured) | store blob size |
 
 The caller's temperature always wins (selection and lint calls use 0.0–0.3).
 `INGEST_NUM_CTX` and `LLM_THINK` override the profile.

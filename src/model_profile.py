@@ -30,6 +30,13 @@ Why Inkling 2 needs one (same box, see docs/models.md):
   1.7 GiB that the 64K window needs on a 24 GiB card, so ``draft_num_predict=0``.
 - Its card names only ``temperature=1.0``; top_p/top_k stay with Ollama.
 
+Why Muse Glimmer needs one (same box, see docs/models.md):
+
+- With ``think`` omitted it reasons at its own default, "xhigh": 343 tokens for a
+  one-word answer against 91 at "low". ``think=False`` still emitted reasoning text, so
+  "low" is sent and ``always_reasons`` keeps the window reserve, as for Inkling 2.
+- The 64K window and the absence of a VRAM figure are unmeasured starting values.
+
 Pure: reads environment variables only.
 """
 
@@ -83,7 +90,15 @@ INKLING2 = Profile(
     always_reasons=True,
 )
 
-_FAMILIES = (("qwen4", QWEN4), ("inkling-2", INKLING2))
+MUSE_GLIMMER = Profile(
+    name="muse-glimmer",
+    think="low",
+    chat_sampling={"temperature": 1.0},
+    num_ctx=65536,
+    always_reasons=True,
+)
+
+_FAMILIES = (("qwen4", QWEN4), ("inkling-2", INKLING2), ("muse-glimmer", MUSE_GLIMMER))
 
 
 def _family(model: str) -> str:
