@@ -50,7 +50,7 @@ the codebase. `scripts/run_app.py` reads `FRONTEND` and starts the matching serv
   in a process-level registry so it survives page navigation but not a server restart. The one exception is a batch
   being prepared or ingested (`gui_upload._RUNNING`, below).
 - **Chrome (`src/gui_chrome.py`):** running head (nameplate, nav, edition = database picker, level stamp, user menu
-  with Admin, Reset and Sign out) and a one-line folio (model and GPU pinning, GPU load, search-index size; refreshed
+  with Admin, Reset and Sign out) and a one-line folio (the model Ollama has loaded, else `OLLAMA_MODEL`, and GPU pinning, GPU load, search-index size; refreshed
   in a worker every 5 s). The GPU segment shows the card the model works on (`gui_chrome.working_card`): the pinned
   card, else the busiest one, then named by its index. Pages are plain `ui.page` routes (`/`, `/explorer`, `/chat`, `/research`,
   `/maintenance`, `/admin`), each wrapped by `guard`; a signed-out visitor goes to `/login`, and Admin (admins) sends

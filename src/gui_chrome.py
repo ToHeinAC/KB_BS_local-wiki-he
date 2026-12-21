@@ -62,7 +62,7 @@ def folio_data() -> dict[str, Any]:
     """Machine status for the folio. Blocking (it may start the pinned daemon): run in a worker."""
     pin = ollama_server.status()
     return {
-        "model": ollama_client.MODEL,
+        "model": ollama_client.loaded_model(),
         "pinned_gpu": pin["gpu"] if pin["pinned"] else None,
         "gpus": gpu_widget.gpu_payload()["gpus"],
         "index": lex_index.index_health(),

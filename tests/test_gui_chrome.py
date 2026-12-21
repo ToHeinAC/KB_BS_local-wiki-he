@@ -53,3 +53,12 @@ def test_folio_without_a_pin_shows_the_busiest_card_and_names_it() -> None:
 def test_folio_text_without_gpu_or_index() -> None:
     data = {"model": "m", "pinned_gpu": None, "gpus": [], "index": {"raw": 0, "wiki": 0}}
     assert gui_chrome.folio_text(data) == ["m on the shared daemon", "No search index"]
+
+
+def test_the_folio_names_the_model_ollama_has_loaded(monkeypatch):
+    # An Ultra deep run swaps ULTRA_DEEP_MODEL in: the folio must not keep naming OLLAMA_MODEL.
+    monkeypatch.setattr(gui_chrome.ollama_server, "status", lambda: {"pinned": True, "gpu": 0})
+    monkeypatch.setattr(gui_chrome.gpu_widget, "gpu_payload", lambda: {"gpus": []})
+    monkeypatch.setattr(gui_chrome.lex_index, "index_health", lambda: {"raw": 1})
+    monkeypatch.setattr(gui_chrome.ollama_client, "loaded_model", lambda: "muse-glimmer-1.5:30b")
+    assert gui_chrome.folio_data()["model"] == "muse-glimmer-1.5:30b"
