@@ -283,6 +283,25 @@ def _after_gate(state: MessagesState) -> str:
     return "agent" if isinstance(state["messages"][-1], HumanMessage) else END
 
 
+_convert_messages = ChatOllama._convert_messages_to_ollama_messages  # pyright: ignore[reportPrivateUsage]
+
+
+def _with_tool_names(self: ChatOllama, messages: list[BaseMessage]) -> Sequence[Any]:
+    """langchain_ollama's conversion plus each tool result's `tool_name`. Its tool messages
+    carry only `tool_call_id`, and the ollama SDK drops the call's ID, so a template that
+    pairs results with calls (muse-glimmer: HTTP 500 "tool message has no name or call ID")
+    could not match them. Patched on the class: the vendored Deep research graph builds its
+    ChatOllama through `init_chat_model`, out of our reach."""
+    out = _convert_messages(self, messages)
+    for sent, msg in zip(out, messages, strict=True):
+        if isinstance(msg, ToolMessage) and msg.name:
+            sent["tool_name"] = msg.name
+    return out
+
+
+ChatOllama._convert_messages_to_ollama_messages = _with_tool_names  # pyright: ignore[reportAttributeAccessIssue, reportPrivateUsage]
+
+
 def query_llm(
     tools: Sequence[Any], timeout: float, temperature: float, **sampling: float
 ) -> Runnable[LanguageModelInput, BaseMessage]:

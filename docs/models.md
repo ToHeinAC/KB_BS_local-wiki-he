@@ -70,6 +70,10 @@ bench (low effort, shipped draft, 32K) gave 159–180 tok/s on maths and code, o
 - **Ultra deep.** It is the default `ULTRA_DEEP_MODEL`: an Ultra deep run in Chat sends it
   `ULTRA_DEEP_THINK` (`xhigh` by default; needs the ollama SDK ≥ 0.6.5, whose request types
   accept that level) in its own 64K window, see [configuration.md](configuration.md).
+- **Tool results.** Its template pairs each tool result with its call and answers HTTP 500
+  "tool message has no name or call ID" otherwise. langchain_ollama sends only `tool_call_id`
+  and the ollama SDK drops the call's ID, so `chat_agent` patches `ChatOllama`'s message
+  conversion to add `tool_name` (Deep chat, Quick and Deep research alike).
 - **Ingest.** The StrlSch_DE rebuild took 63 minutes (Inkling 2: 52) and wrote 2.6× as many
   pages, mostly one per statute section; see [ingest_linking.md](ingest_linking.md).
 

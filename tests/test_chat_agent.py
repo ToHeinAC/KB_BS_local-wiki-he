@@ -1099,3 +1099,17 @@ def test_run_chat_agent_marks_only_an_ultra_run(monkeypatch):
     list(chat_agent.run_chat_agent("q"))
     assert seen == [True, False]
     assert not model_profile.ultra_active()
+
+
+def test_tool_results_reach_ollama_with_their_tool_name():
+    # muse-glimmer's template rejects a tool message without a name or a matching call ID
+    # (HTTP 500), and the ollama SDK drops the call's ID, so the name must go along.
+    from langchain_ollama import ChatOllama
+
+    import deep_research_agent  # noqa: F401  # the vendored graph's ChatOllama is patched too
+
+    call = {"name": "raw_search", "args": {"query": "q"}, "id": "c1"}
+    sent = ChatOllama(model="m")._convert_messages_to_ollama_messages(
+        [AIMessage("", tool_calls=[call]), ToolMessage("hit", name="raw_search", tool_call_id="c1")]
+    )
+    assert sent[-1]["tool_name"] == "raw_search"
