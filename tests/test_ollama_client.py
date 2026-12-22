@@ -317,3 +317,35 @@ def test_generate_in_an_ultra_run_sends_the_ultra_level_and_window(monkeypatch):
     assert kwargs["model"] == "muse-glimmer-1.5:30b"
     assert kwargs["think"] == "xhigh"
     assert kwargs["options"]["num_ctx"] == 65536
+
+
+def test_generate_on_a_strata_model_never_reaches_ollama(monkeypatch):
+    import model_profile
+
+    nemo = "NemoChonk-Nano-95B-A7B-Ultra"
+    monkeypatch.setenv("ULTRA_DEEP_MODEL", nemo)
+    monkeypatch.delenv("ULTRA_DEEP_THINK", raising=False)
+    mock = _make_mock(monkeypatch)
+    sent: list[tuple[object, ...]] = []
+    reply = ["ok", False]
+
+    def strata(*args: object) -> tuple[object, ...]:
+        sent.append(args)
+        return tuple(reply)
+
+    monkeypatch.setattr(ollama_client.strata_server, "generate", strata)
+    with model_profile.ultra_deep():
+        assert ollama_client.generate("s", "p", 0.2, ollama_client.query_model()) == "ok"
+        reply[1] = True
+        with pytest.raises(ollama_client.OutputCut):
+            ollama_client.generate("s", "p", 0.2, nemo, complete=True)
+    assert sent[0] == (nemo, "s", "p", 0.2, "max")
+    mock.generate.assert_not_called()
+
+
+def test_loaded_model_names_the_strata_model_while_it_is_loaded(monkeypatch):
+    mock = _make_mock(monkeypatch)
+    mock.ps.return_value = {"models": [{"model": "gemma4:e4b"}]}
+    loaded = {"model": "NemoChonk-Nano-95B-A7B-Ultra", "gpu": 1}
+    monkeypatch.setattr(ollama_client.strata_server, "status", lambda: loaded)
+    assert ollama_client.loaded_model() == loaded["model"]

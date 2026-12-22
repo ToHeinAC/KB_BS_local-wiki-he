@@ -218,3 +218,25 @@ def test_the_sdk_accepts_xhigh():
     from ollama._types import ChatRequest
 
     assert ChatRequest(model=GLIMMER, think="xhigh").think == "xhigh"
+
+
+# --- NemoChonk: a Strata pack, offered for Ultra deep ---
+
+NEMOCHONK = "NemoChonk-Nano-95B-A7B-Ultra"
+
+
+def test_only_nemochonk_runs_on_strata():
+    assert model_profile.on_strata(NEMOCHONK)
+    assert not model_profile.on_strata(GLIMMER)
+    assert model_profile.context_window(NEMOCHONK) == 131072
+    assert model_profile.chat_sampling(NEMOCHONK) == {"temperature": 1.0, "top_p": 1.0}
+
+
+@pytest.mark.parametrize(
+    ("raw", "effort"), [("", "max"), ("off", "none"), ("on", "high"), ("low", "low")]
+)
+def test_strata_effort_is_the_ultra_level_in_its_words(monkeypatch, raw, effort):
+    monkeypatch.setenv("ULTRA_DEEP_MODEL", NEMOCHONK)
+    monkeypatch.setenv("ULTRA_DEEP_THINK", raw)
+    with model_profile.ultra_deep():
+        assert model_profile.strata_effort(NEMOCHONK) == effort

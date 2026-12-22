@@ -1085,6 +1085,22 @@ def test_ultra_deep_builds_the_llm_on_the_ultra_model_and_window(monkeypatch):
     assert chat_agent.window_budget() == chat_agent.WINDOW_CHARS
 
 
+def test_ultra_deep_on_a_strata_model_talks_to_the_strata_server(monkeypatch):
+    import model_profile
+
+    nemo = "NemoChonk-Nano-95B-A7B-Ultra"
+    monkeypatch.setenv("ULTRA_DEEP_MODEL", nemo)
+    monkeypatch.delenv("ULTRA_DEEP_THINK", raising=False)
+    monkeypatch.setattr(chat_agent.strata_server, "base_url", lambda _m: "http://127.0.0.1:9/v1")
+    with model_profile.ultra_deep():
+        llm: Any = chat_agent._build_llm()
+    assert llm.bound.model_name == nemo
+    assert llm.bound.openai_api_base == "http://127.0.0.1:9/v1"
+    assert (llm.bound.reasoning_effort, llm.bound.temperature) == ("max", 1.0)
+    assert llm.bound.streaming  # LLM_TIMEOUT then limits the gap between tokens, as with Ollama
+    assert {t["function"]["name"] for t in llm.kwargs["tools"]} >= {"raw_search", "raw_read"}
+
+
 def test_run_chat_agent_marks_only_an_ultra_run(monkeypatch):
     import model_profile
 

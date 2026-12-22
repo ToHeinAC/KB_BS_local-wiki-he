@@ -62,3 +62,12 @@ def test_the_folio_names_the_model_ollama_has_loaded(monkeypatch):
     monkeypatch.setattr(gui_chrome.lex_index, "index_health", lambda: {"raw": 1})
     monkeypatch.setattr(gui_chrome.ollama_client, "loaded_model", lambda: "muse-glimmer-1.5:30b")
     assert gui_chrome.folio_data()["model"] == "muse-glimmer-1.5:30b"
+
+
+def test_the_folio_places_a_strata_model_on_its_own_card(monkeypatch):
+    monkeypatch.setattr(gui_chrome.ollama_server, "status", lambda: {"pinned": True, "gpu": 0})
+    monkeypatch.setattr(gui_chrome.strata_server, "status", lambda: {"model": "Nemo", "gpu": 1})
+    monkeypatch.setattr(gui_chrome.gpu_widget, "gpu_payload", lambda: {"gpus": []})
+    monkeypatch.setattr(gui_chrome.lex_index, "index_health", lambda: {"raw": 1})
+    monkeypatch.setattr(gui_chrome.ollama_client, "loaded_model", lambda: "Nemo")
+    assert gui_chrome.folio_data()["pinned_gpu"] == 1

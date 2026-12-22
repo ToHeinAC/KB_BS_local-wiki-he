@@ -301,3 +301,12 @@ def test_unload_model_posts_keep_alive_zero_to_the_pinned_host(
         ui_logic.requests, "post", lambda *a, **k: (_ for _ in ()).throw(OSError("down"))
     )
     ui_logic.unload_model()  # never raises
+
+
+def test_unload_model_also_releases_the_strata_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    released: list[bool] = []
+    monkeypatch.setattr(ui_logic.ollama_client, "host", lambda: "http://h:1")
+    monkeypatch.setattr(ui_logic.requests, "post", lambda *_a, **_k: None)
+    monkeypatch.setattr(ui_logic.strata_server, "unload", lambda: released.append(True))
+    ui_logic.unload_model()
+    assert released == [True]

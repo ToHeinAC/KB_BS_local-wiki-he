@@ -34,6 +34,7 @@ from langchain_core.messages import (
 )
 from langchain_core.runnables import Runnable, RunnableConfig
 from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
 from langgraph.errors import GraphRecursionError  # pyright: ignore[reportMissingTypeStubs]
 from langgraph.graph import (  # pyright: ignore[reportMissingTypeStubs]
     END,
@@ -46,6 +47,7 @@ from langgraph.graph.state import (  # pyright: ignore[reportMissingTypeStubs]
 )
 from langgraph.prebuilt import ToolNode
 from langgraph.prebuilt.tool_node import ToolInvocationError
+from pydantic import SecretStr
 
 import db_context
 import evidence
@@ -54,6 +56,7 @@ import model_profile
 import ollama_client
 import retrieval
 import run_memory
+import strata_server
 import threshold
 import tools as tool_module
 from prompts import (
@@ -302,6 +305,25 @@ def _with_tool_names(self: ChatOllama, messages: list[BaseMessage]) -> Sequence[
 ChatOllama._convert_messages_to_ollama_messages = _with_tool_names  # pyright: ignore[reportAttributeAccessIssue, reportPrivateUsage]
 
 
+def _strata_llm(
+    model: str, tools: Sequence[Any], timeout: float, temperature: float, top_p: float | None
+) -> Runnable[LanguageModelInput, BaseMessage]:
+    """The OpenAI client on the local Strata server. Streamed, so that `timeout` limits the
+    gap between tokens, as it does for ChatOllama, and not the whole answer."""
+    return ChatOpenAI(
+        model=model,
+        base_url=strata_server.base_url(model),
+        api_key=SecretStr("local"),
+        temperature=temperature,
+        top_p=top_p,
+        reasoning_effort=model_profile.strata_effort(model),
+        timeout=timeout,
+        max_retries=0,
+        streaming=True,
+        use_responses_api=False,
+    ).bind_tools(tools)  # pyright: ignore[reportUnknownMemberType]  # bare Callable
+
+
 def query_llm(
     tools: Sequence[Any], timeout: float, temperature: float, **sampling: float
 ) -> Runnable[LanguageModelInput, BaseMessage]:
@@ -310,6 +332,8 @@ def query_llm(
     along as a bound kwarg: ChatOllama has no field for runtime options such as
     draft_num_predict, and a bound `options` replaces the dict it builds from its fields."""
     model = ollama_client.query_model()
+    if model_profile.on_strata(model):
+        return _strata_llm(model, tools, timeout, temperature, sampling.get("top_p"))
     num_ctx = ollama_client.num_ctx_for(model)
     req = model_profile.request(model, temperature, num_ctx, **sampling)
     top_k = sampling.get("top_k")

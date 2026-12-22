@@ -48,6 +48,7 @@ import lang
 import model_profile
 import okf
 import ollama_client
+import strata_server
 from prompts import DEEP_RESEARCH_FALLBACK_NOTICE, DEEP_RESEARCH_QUESTION
 from vendor.open_deep_research.configuration import SearchAPI
 
@@ -68,6 +69,9 @@ MAX_CONTENT_LENGTH = int(os.getenv("DEEP_RESEARCH_MAX_CONTENT_LENGTH", "16000"))
 # Structured-output retries (upstream: 3); a small model misses the schema more often.
 STRUCTURED_RETRIES = int(os.getenv("DEEP_RESEARCH_STRUCTURED_RETRIES", "4"))
 MAX_TOKENS = int(os.getenv("DEEP_RESEARCH_MAX_TOKENS", "8192"))
+# Strata counts the reasoning in max_tokens (ChatOllama drops the field), so a Strata model
+# gets room for both; the server cuts the number down to what the window has left.
+STRATA_MAX_TOKENS = 32768
 CLARIFICATION = os.getenv("DEEP_RESEARCH_CLARIFICATION", "false").lower() == "true"
 
 # Upstream's tavily_search formats every hit as
@@ -117,23 +121,42 @@ TOOL_NOTES = {
 }
 
 
+def _graph_model() -> tuple[str, int]:
+    """The `provider:model` of the graph's roles and its max_tokens. A Strata model goes through
+    the OpenAI provider, whose only seam for the host is the environment: every variable it
+    reads is set to the local server, so no key or request of this graph leaves the machine."""
+    model = model_profile.ultra_model() if model_profile.ultra_active() else MODEL
+    if not model_profile.on_strata(model):
+        return f"ollama:{model}", MAX_TOKENS
+    url = strata_server.base_url(model)
+    os.environ.update(OPENAI_BASE_URL=url, OPENAI_API_BASE=url, OPENAI_API_KEY="local")
+    return f"openai:{model}", STRATA_MAX_TOKENS
+
+
 def _configurable() -> dict[str, Any]:
-    """Our overrides for the vendored `Configuration` (all four roles → Ollama).
+    """Our overrides for the vendored `Configuration` (all four roles → local models).
 
     NOTE: `Configuration.from_runnable_config` reads `os.environ[FIELD.upper()]`
     *before* this dict, so a stray `RESEARCH_MODEL` / `SEARCH_API` in the
     environment would win. That is why our knobs are namespaced `DEEP_RESEARCH_*`.
     """
-    model = f"ollama:{model_profile.ultra_model() if model_profile.ultra_active() else MODEL}"
+    model, max_tokens = _graph_model()
+    # A search's pages are summarised in parallel, upstream gives each 60 s, and a page that
+    # runs out of time goes in whole. Strata has one slot and thinks at "max": all timed out.
+    # The main model summarises instead, on the other card.
+    on_ollama = model.startswith("ollama:")
+    summarizer, summary_tokens = (
+        (model, max_tokens) if on_ollama else (f"ollama:{MODEL}", MAX_TOKENS)
+    )
     return {
         "research_model": model,
         "final_report_model": model,
         "compression_model": model,
-        "summarization_model": model,
-        "research_model_max_tokens": MAX_TOKENS,
-        "final_report_model_max_tokens": MAX_TOKENS,
-        "compression_model_max_tokens": MAX_TOKENS,
-        "summarization_model_max_tokens": MAX_TOKENS,
+        "summarization_model": summarizer,
+        "research_model_max_tokens": max_tokens,
+        "final_report_model_max_tokens": max_tokens,
+        "compression_model_max_tokens": max_tokens,
+        "summarization_model_max_tokens": summary_tokens,
         "search_api": SearchAPI.TAVILY.value,
         "allow_clarification": CLARIFICATION,
         "max_concurrent_research_units": CONCURRENCY,
@@ -404,7 +427,8 @@ def _run_graph(question: str, directive: str) -> Generator[dict[str, Any], None,
 
 def _graph_steps(question: str, directive: str, ultra: bool) -> Iterator[dict[str, Any]]:
     """The web graph's steps; an Ultra deep run puts every role on ULTRA_DEEP_MODEL. The
-    vendored graph has no think knob, so that model reasons at its own default."""
+    vendored graph has no think knob, so that model reasons at its own default (a Strata
+    model at ULTRA_DEEP_THINK, which its server takes as the default)."""
     if not ultra:
         yield from _run_graph(question, directive)
         return

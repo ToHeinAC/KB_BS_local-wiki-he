@@ -6,6 +6,7 @@ our adapter — event → step-dict mapping, citation extraction, report
 persistence, and the fall-back-to-Quick contract.
 """
 
+import os
 from typing import Any
 
 import pytest
@@ -562,3 +563,24 @@ def test_ultra_deep_runs_the_graph_on_the_ultra_model_and_falls_back_without_it(
     list(dra.run_deep_research("q?", "ctx", ultra=True))
     assert seen == {"model": "ollama:muse-glimmer-1.5:30b", "quick_ultra": False}
     assert dra._configurable()["research_model"] == f"ollama:{dra.MODEL}"
+
+
+def test_ultra_deep_on_a_strata_model_points_the_graph_at_the_local_server(monkeypatch):
+    import model_profile
+
+    nemo = "NemoChonk-Nano-95B-A7B-Ultra"
+    monkeypatch.setenv("ULTRA_DEEP_MODEL", nemo)
+    # Whatever OpenAI settings the machine has, no request may leave it.
+    for key in ("OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_BASE_URL"):
+        monkeypatch.setenv(key, "cloud")
+    monkeypatch.setattr(dra.strata_server, "base_url", lambda _m: "http://127.0.0.1:9/v1")
+    with model_profile.ultra_deep():
+        config = dra._configurable()
+    assert config["final_report_model"] == f"openai:{nemo}"
+    assert config["final_report_model_max_tokens"] == dra.STRATA_MAX_TOKENS
+    # One slot at "max" cannot summarise a search's pages within upstream's 60 s each.
+    assert config["summarization_model"] == f"ollama:{dra.MODEL}"
+    assert config["summarization_model_max_tokens"] == dra.MAX_TOKENS
+    assert os.environ["OPENAI_BASE_URL"] == os.environ["OPENAI_API_BASE"] == "http://127.0.0.1:9/v1"
+    assert os.environ["OPENAI_API_KEY"] == "local"
+    assert dra._configurable()["research_model_max_tokens"] == dra.MAX_TOKENS

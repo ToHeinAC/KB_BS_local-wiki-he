@@ -20,6 +20,7 @@ import gui_upload
 import lex_index
 import ollama_client
 import ollama_server
+import strata_server
 import ui_logic
 
 NAV: tuple[tuple[str, str], ...] = (
@@ -61,9 +62,11 @@ def release_model() -> bool:
 def folio_data() -> dict[str, Any]:
     """Machine status for the folio. Blocking (it may start the pinned daemon): run in a worker."""
     pin = ollama_server.status()
+    pinned = pin["gpu"] if pin["pinned"] else None
+    strata = strata_server.status()  # an Ultra deep model there has a card of its own
     return {
         "model": ollama_client.loaded_model(),
-        "pinned_gpu": pin["gpu"] if pin["pinned"] else None,
+        "pinned_gpu": strata["gpu"] if strata else pinned,
         "gpus": gpu_widget.gpu_payload()["gpus"],
         "index": lex_index.index_health(),
     }

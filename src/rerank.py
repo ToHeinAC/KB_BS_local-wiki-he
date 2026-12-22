@@ -6,7 +6,7 @@ bi-encoder cosine (arm B) and BM25 (arm A) both structurally miss.
 
 Runtime is `llama-cpp-python` **in-process** — no second service, matching the
 Stage C precedent (local, file-backed, no cloud API). The reranker GGUF lives in
-`models/` as a derived, re-downloadable artifact, never a source of truth.
+`../models/` as a derived, re-downloadable artifact, never a source of truth.
 
 Two facts established by the D.0 smoke test (ideas/idea.md §5.4), both non-obvious:
 
@@ -52,8 +52,12 @@ _lock = threading.Lock()  # llama.cpp contexts are not thread-safe; Streamlit re
 _state: dict[str, Any] | None = None
 
 
+# The folder next to the repository that the sibling projects share.
+DEFAULT_MODEL = Path(__file__).resolve().parents[2] / "models/bge-reranker-v2-m3-Q8_0.gguf"
+
+
 def _model_path() -> Path:
-    return Path(os.getenv("RERANK_MODEL", "models/bge-reranker-v2-m3-Q8_0.gguf"))
+    return Path(os.getenv("RERANK_MODEL") or DEFAULT_MODEL)
 
 
 def candidates() -> int:

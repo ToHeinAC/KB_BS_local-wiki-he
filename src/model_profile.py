@@ -38,6 +38,12 @@ Why Muse Glimmer needs one (same box, see docs/models.md):
 - 64K fits on one 24 GiB card at about 21 GiB resident (StrlSch_DE rebuild); the VRAM
   estimate stays the store's blob size (19 GB), which is close enough for the pinning check.
 
+Why NemoChonk is different (same box, see docs/models.md): the 95B-A7B pack exists only for the
+Strata engine, not for Ollama, so its ``backend`` sends every request to ``strata_server``. It
+is meant as ``ULTRA_DEEP_MODEL`` only. Its card's sampling is temperature 1.0 / top_p 1.0
+(min_p 0.005 comes from Strata's run config); it knows none, low, high and max. Its KV cache
+is small (0.6 GiB per 64K), and the web graph's closing call filled 64K, so the window is 128K.
+
 Ultra deep (Chat and Research): one run on ``ULTRA_DEEP_MODEL`` at ``ULTRA_DEEP_THINK``,
 marked by the ``ultra_deep()`` context. Inside it, requests to that model carry the ultra
 level; every other request keeps its profile.
@@ -74,6 +80,7 @@ class Profile:
     num_ctx: int = 32768  # the context window when INGEST_NUM_CTX is unset
     vram_gib: float | None = None  # resident VRAM, when the store's blob size misleads
     always_reasons: bool = False  # think=False hides the reasoning but does not stop it
+    backend: str = "ollama"  # or "strata": served by strata_server
 
 
 DEFAULT = Profile(
@@ -110,7 +117,21 @@ MUSE_GLIMMER = Profile(
     always_reasons=True,
 )
 
-_FAMILIES = (("qwen4", QWEN4), ("inkling-2", INKLING2), ("muse-glimmer", MUSE_GLIMMER))
+NEMOCHONK = Profile(
+    name="nemochonk",
+    think="low",
+    chat_sampling={"temperature": 1.0, "top_p": 1.0},
+    num_ctx=131072,
+    vram_gib=22.0,
+    backend="strata",
+)
+
+_FAMILIES = (
+    ("qwen4", QWEN4),
+    ("inkling-2", INKLING2),
+    ("muse-glimmer", MUSE_GLIMMER),
+    ("nemochonk", NEMOCHONK),
+)
 
 
 def _family(model: str) -> str:
@@ -167,6 +188,18 @@ def think(model: str) -> Think | None:
     if raw in _ON:
         return True
     return profile(model).think
+
+
+def on_strata(model: str) -> bool:
+    return profile(model).backend == "strata"
+
+
+def strata_effort(model: str) -> str:
+    """The think level in Strata's words, which has no on/off and calls the top level max."""
+    level = think(model)
+    if isinstance(level, str):
+        return "max" if level == "xhigh" else level
+    return "none" if level is False else "high"
 
 
 def thinks(model: str) -> bool:

@@ -21,6 +21,7 @@ import db_context
 import dedup
 import file_processor
 import ollama_client
+import strata_server
 import wiki_engine
 
 CHUNK_SUFFIX_RE = re.compile(r"\s*\[Teil\s+\d+/\d+\]\s*$")
@@ -390,13 +391,14 @@ def save_research(answer: str, title: str, as_source: bool, target: str) -> str:
 
 
 def unload_model() -> None:
-    """Ask the pinned Ollama to drop the model from VRAM, then collect garbage."""
+    """Ask the pinned Ollama and Strata to drop their models, then collect garbage."""
     with contextlib.suppress(Exception):
         requests.post(
             f"{ollama_client.host()}/api/generate",
             json={"model": os.getenv("OLLAMA_MODEL", "gemma4:e4b"), "keep_alive": 0},
             timeout=5,
         )
+    strata_server.unload()
     gc.collect()
 
 

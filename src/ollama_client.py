@@ -1,4 +1,4 @@
-"""Thin wrapper around the Ollama SDK."""
+"""Thin wrapper around the Ollama SDK. `generate` hands a Strata model to strata_server."""
 
 import contextlib
 import os
@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 import model_profile
 import ollama_server
+import strata_server
 
 load_dotenv()
 
@@ -140,6 +141,20 @@ def _generate_once(
     return resp["response"]
 
 
+def _generate_on_strata(
+    model: str, system: str, prompt: str, temperature: float, complete: bool
+) -> str:
+    try:
+        text, cut = strata_server.generate(
+            model, system, prompt, temperature, model_profile.strata_effort(model)
+        )
+    except Exception as exc:
+        raise RuntimeError(f"Strata generate failed: {exc}") from exc
+    if complete and cut:
+        raise OutputCut(text)
+    return text
+
+
 def generate(
     system: str,
     prompt: str,
@@ -150,6 +165,8 @@ def generate(
     """One response. `complete=True` limits its length (`model_profile.output_limit`) and
     raises `OutputCut` instead of returning a response that was cut off."""
     model = model_id or MODEL
+    if model_profile.on_strata(model):
+        return _generate_on_strata(model, system, prompt, temperature, complete)
     ctx = num_ctx_for(model)
     try:
         return _generate_once(model, system, prompt, temperature, ctx, complete)
@@ -214,7 +231,10 @@ def unload(model_id: str) -> None:
 
 
 def loaded_model() -> str:
-    """Model currently loaded in Ollama VRAM; falls back to configured MODEL when idle."""
+    """Model currently loaded: Strata's while it is, else Ollama's; configured MODEL when idle."""
+    strata = strata_server.status()
+    if strata:
+        return strata["model"]
     try:
         resp = _client().ps()
         models: list[Any] = resp["models"] or []
