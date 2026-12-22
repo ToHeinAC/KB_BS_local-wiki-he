@@ -142,6 +142,11 @@ so the unpinned card gains ~390 MiB even though no weights and no per-token work
 land there. Full exclusivity would need `CUDA_VISIBLE_DEVICES` on the Streamlit
 process itself, which is a bigger hammer than the problem deserves.
 
+## Strata (Ultra deep on NemoChonk)
+
+`src/strata_server.py` puts the model on the card the pinned Ollama daemon does not use and keeps
+2 GiB of it free for the reranker's CUDA context; see [models.md](models.md) §NemoChonk.
+
 ## Verifying
 
 ```bash

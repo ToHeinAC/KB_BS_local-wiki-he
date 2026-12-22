@@ -64,7 +64,7 @@ pumps the graph, and maps its events onto the Research page's step-dict contract
 
 | Upstream field | Upstream default | Ours |
 |---|---|---|
-| `research_model` / `final_report_model` / `compression_model` / `summarization_model` | `openai:gpt-4.1(-mini)` | `ollama:<DEEP_RESEARCH_MODEL>` |
+| `research_model` / `final_report_model` / `compression_model` / `summarization_model` | `openai:gpt-4.1(-mini)` | `ollama:<DEEP_RESEARCH_MODEL>` (Ultra deep on a Strata model: `openai:<ULTRA_DEEP_MODEL>` at the local server) |
 | `search_api` | `TAVILY` | `TAVILY` (reuses `TAVILY_API_KEY`) |
 | `allow_clarification` | `True` | **`False`** |
 | `max_concurrent_research_units` | 5 | `DEEP_RESEARCH_CONCURRENCY` (1) |
@@ -155,7 +155,12 @@ All `DEEP_RESEARCH_*` vars are registered in [configuration.md](configuration.md
   inside `model_profile.ultra_deep()`, so `_configurable()` puts all four roles on
   `ULTRA_DEEP_MODEL`. The graph's `init_chat_model` exposes only model/max_tokens/api_key, so no
   think field is sent and the model reasons at its own default. The Quick fallback runs outside
-  that block, on the main model and its window.
+  that block, on the main model and its window. A Strata model goes through the `openai` provider:
+  `_graph_model()` sets `OPENAI_BASE_URL`, `OPENAI_API_BASE` and `OPENAI_API_KEY` to the local
+  server first, so an OpenAI key in the environment is never used. Page summaries stay on
+  `DEEP_RESEARCH_MODEL`: they run in parallel with 60 s each, Strata has one slot, and in the first
+  live run all 50 timed out and went in whole. The graph's closing call then filled a 64K window
+  (55,262 tokens read, 10,266 written) or failed, which the graph hides, hence the 128K window.
 - **Step-dict contract.** `run_deep_research(question, wiki_context="", ultra=False) -> Generator[dict]`
   emits the same shapes as `src/agent.py:3-9`, plus `{"type": "notice"}` for the
   mode-level fallback. Additive keys the Quick path does not set, all optional so the

@@ -45,7 +45,7 @@ without it, retrieval uses lexical + semantic fusion and behaves exactly as befo
 
 ```bash
 uv sync --extra rerank          # builds llama-cpp-python from source (needs a C compiler)
-mkdir -p models && curl -L -o models/bge-reranker-v2-m3-Q8_0.gguf \
+mkdir -p ../models && curl -L -o ../models/bge-reranker-v2-m3-Q8_0.gguf \
   https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q8_0.gguf
 ```
 

@@ -14,6 +14,7 @@ prefix (`qwen4:35b-a3b`, `hf.co/Qwen/Qwen4-35B-A3B` → `qwen4`).
 
 | `inkling-2` | `low` | `draft_num_predict 0` | 1.0 / Ollama's / Ollama's | 65536 | 20 GiB |
 | `muse-glimmer` | `low` (reasons even at `false`) | none | 1.0 / Ollama's / Ollama's | 65536 | store blob size |
+| `nemochonk` (Strata, Ultra deep only) | `ULTRA_DEEP_THINK` | none | 1.0 / 1.0 / Strata's | 131072 | 22 GiB plus RAM |
 
 The caller's temperature always wins (selection and lint calls use 0.0–0.3).
 `INGEST_NUM_CTX` and `LLM_THINK` override the profile.
@@ -84,6 +85,50 @@ in `ANSWER_PROMPT` fixed it (0 of 16 over four questions).
 Tool calls: 8 of 8 search-then-answer rounds were correct at `low`. Source: the
 [model card](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (Apache-2.0) and the
 [Ollama page](https://ollama.com/library/inkling-2-mini:26b-a5b).
+
+## NemoChonk (Strata) for Ultra deep
+
+`NemoChonk-Nano-95B-A7B-Ultra` (Mistral, 47 GiB) is a `.strata` pack that Ollama cannot run.
+`src/strata_server.py` starts `strata serve` for it, and only as `ULTRA_DEEP_MODEL`:
+
+```bash
+# .env
+ULTRA_DEEP_MODEL=NemoChonk-Nano-95B-A7B-Ultra
+```
+
+Setup, once per machine: put the pack in `../models/` and run
+
+```bash
+strata install --family nemochonk --model Ultra --gguf-dir "$PWD/../models" \
+  --vision none --mtp off --context 32768 --gpu 1 --no-start --no-browser --yes
+```
+
+The run config this writes (`~/.local/share/strata/install/`) names the pack by its full path;
+correct it there after moving the pack. The app never edits it and starts from a copy.
+`langgraph/models/`, next to this repository, holds every model that is not in Ollama's store;
+the sibling projects such as `local-llm-testing` read the same folder.
+
+Measured December 2026 (2x RTX 4090, 128 GB RAM, Strata 0.2.37):
+
+- **Speed.** Loads in about 33 s from a warm file cache, reads a 32,000-token prompt in 13 s and
+  writes about 73 tokens/s. One request at a time.
+- **Placement.** The hot experts sit on one card, the rest in RAM (about 27 GiB). The app picks
+  the card the pinned Ollama daemon does not use, if 22 GiB are free there, else the emptiest.
+- **VRAM reserve.** Strata fills its card unless told otherwise. The reranker then could not open
+  its CUDA context and aborted the whole process, so 2 GiB stay free (`VRAM_MARGIN_GIB`).
+- **Window.** 128K: the KV cache takes 0.6 GiB per 64K, and Research's closing call filled 64K.
+- **Lifetime.** Started by the first Ultra deep run, unloaded after 5 idle minutes or by "release
+  model", loaded again by the next request, stopped with the app.
+- **Reasoning.** `xhigh` is its `max`. The level is also the server's default, so it reaches
+  Research's web graph, which cannot send one. Reasoning counts in `max_tokens`, hence
+  `deep_research_agent.STRATA_MAX_TOKENS`.
+- **No fallback to Ollama.** A missing pack or setup ends a chat with an error that names the fix;
+  Research falls back to Quick as for any failure.
+- **Research is not reliable yet.** Runs finish (16 and 19 minutes), but the reports invent or omit
+  their links, see [openissues.md](openissues.md). Chat is fine: a live KI answer passed the source
+  gate, in about 9 minutes at `xhigh`.
+- **Tool use.** In `local-llm-testing` it was the only model to solve the 28-step claims
+  challenge (2 of 2 at high, 1 of 3 at low; muse-glimmer and qwen4 0 of 3).
 
 ## Why Qwen4 has these settings
 

@@ -23,6 +23,7 @@ author: Tobias Hein
 | Web search | `tavily-python` | 0.3 |
 | Deep researcher graph | `langgraph` | 0.2 |
 | Deep researcher LLM adapter | `langchain-ollama` | 0.2 |
+| Client of the local Strata server (Ultra deep) | `langchain-openai` (MIT; `~=1.4.0`: later releases need a newer `langchain-core`) | 1.4 |
 | Deep researcher core | `langchain-core` | 0.3 |
 | Deep Research (web) — `init_chat_model` | `langchain` | 0.3 |
 | Deep Research (web) — vendored graph I/O | `aiohttp` | 3.9 |
@@ -48,7 +49,7 @@ Dev: `pytest ≥ 8.0`.
 
 - **No LangChain** outside the agent layer (`src/agent.py`, `src/chat_agent.py`, `src/tools.py`, `src/deep_research_agent.py`) and the vendored tree `src/vendor/`. See [`architecture.md`](architecture.md) §Deep researcher.
 - **No vector database. No embeddings.** *(Superseded by Stage C: local file-backed embeddings are permitted — see [`retrieval.md`](retrieval.md).)*
-- **No cloud LLM APIs** (OpenAI, Anthropic, Bedrock, …). Holds for Deep Research too: the vendored graph runs every model role on Ollama and reads no cloud key — see [`deep_research.md`](deep_research.md).
+- **No cloud LLM APIs** (OpenAI, Anthropic, Bedrock, …). Holds for Deep Research too: the vendored graph runs every model role on Ollama or the local Strata server (the `openai` client only ever gets a 127.0.0.1 address) and uses no cloud key — see [`deep_research.md`](deep_research.md).
 - **No asyncio.** Parallelism in the research layer uses `concurrent.futures.ThreadPoolExecutor` (I/O only); LLM calls stay sequential. **Scoped exception:** the vendored Deep-Research graph is natively async; `deep_research_agent.run_deep_research` keeps that behind a plain sync generator.
 - **No hand-editing `src/vendor/`.** It is vendored third-party source, changed only by re-vendoring — see [`../src/vendor/README.md`](../src/vendor/README.md).
 - **No database** of any kind — files + JSON only.
